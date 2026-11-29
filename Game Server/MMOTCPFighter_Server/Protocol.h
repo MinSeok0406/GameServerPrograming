@@ -3,17 +3,12 @@
 #include <WinSock2.h>
 #include <WS2tcpip.h>
 #include <Windows.h>
-#include <windowsx.h>
+#include <cstdint>
 #include "SerializationBuffer.h"
 #include "RingBuffer.h"
 
-#define ﻿dfNETWORK_PACKET_CODE      0x89
-#define dfRANGE_MOVE_TOP	       50
-#define dfRANGE_MOVE_LEFT	       10
-#define dfRANGE_MOVE_RIGHT	       630
-#define dfRANGE_MOVE_BOTTOM	       470
-#define dfERROR_RANGE		       50
-#define BUFSIZE                    5000
+#define RECVBUFSIZE                5000
+#define SENDBUFSIZE                50000
 
 struct st_HEADER
 {
@@ -22,25 +17,24 @@ struct st_HEADER
     unsigned char	_byType;			// 패킷타입.
 };
 
-#pragma pack(1)
+#pragma pack(push, 1)
 struct st_SESSION
 {
     SOCKET          _socket;
     unsigned int    _dwSessionID;
     wchar_t         _ip[INET_ADDRSTRLEN];
     unsigned short  _port;
-    RingBuffer      _recvQ{ BUFSIZE };
-    RingBuffer      _sendQ{ BUFSIZE };
-
+    RingBuffer      _recvQ{ RECVBUFSIZE };
+    RingBuffer      _sendQ{ SENDBUFSIZE };
     unsigned int    _dwAction;
     unsigned char   _byDirection;
-
     short           _shX;
     short           _shY;
-
     char            _chHP;
 };
+#pragma pack(pop)
 
+#pragma pack(push, 1)
 #define	dfPACKET_SC_CREATE_MY_CHARACTER			0
 struct st_SC_CREATE_MY_CHARACTER
 {
@@ -76,6 +70,7 @@ struct st_SC_DELETE_CHARACTER
 #define dfPACKET_MOVE_DIR_RD					5
 #define dfPACKET_MOVE_DIR_DD					6
 #define dfPACKET_MOVE_DIR_LD					7
+#define dfACTION_STAND					        255
 struct st_CS_MOVE_START
 {
     unsigned char   _direction;
@@ -168,13 +163,6 @@ struct st_SC_DAMAGE
     char            _damageHP;  // ( 피해자 남은 HP )
 };
 
-#define	dfPACKET_CS_SYNC						250
-struct st_CS_SYNC
-{
-    short           _x;
-    short           _y;
-};
-
 #define	dfPACKET_SC_SYNC						251
 struct st_SC_SYNC
 {
@@ -182,3 +170,16 @@ struct st_SC_SYNC
     short           _x;
     short           _y;
 };
+
+#define dfPACKET_CS_ECHO                        252
+struct st_CS_ECHO
+{
+    uint32_t _time;
+};
+
+#define dfPACKET_SC_ECHO                        253
+struct st_SC_ECHO
+{
+    uint32_t _time;
+};
+#pragma pack(pop)

@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "MMOTCPFi.fd911968\\x64\\Release\\CrashDump.obj",
+            "outputs": [
+                "MMOTCPFi.fd911968\\x64\\Release\\CrashDump.cpp.obj.dt.module.json",
+                "MMOTCPFi.fd911968\\x64\\Release\\CrashDump.cpp.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}

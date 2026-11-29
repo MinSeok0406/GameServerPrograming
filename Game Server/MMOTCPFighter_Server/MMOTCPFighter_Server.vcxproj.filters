@@ -10,6 +10,24 @@
     <Filter Include="Server">
       <UniqueIdentifier>{8817ce6d-e1f9-46df-a8d0-05d5109132af}</UniqueIdentifier>
     </Filter>
+    <Filter Include="CrashDump">
+      <UniqueIdentifier>{882648e7-7589-4d77-8cc3-0d7d72cb3d2a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="CpuUsage">
+      <UniqueIdentifier>{50b6e4da-e690-4014-801b-967f36152f0f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Log_Monitor">
+      <UniqueIdentifier>{0586a3a9-82e4-4b88-85c7-931e6c2130d1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Server\Network">
+      <UniqueIdentifier>{e82fce11-98a9-4fce-a800-ae2223c1a916}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Server\Contents">
+      <UniqueIdentifier>{4847e6e2-8416-4158-9b42-8bbd58684e8e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Server\OldCode">
+      <UniqueIdentifier>{dc7180ce-588b-490d-9969-8c914b2c8002}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="RingBuffer.cpp">
@@ -18,8 +36,32 @@
     <ClCompile Include="SerializationBuffer.cpp">
       <Filter>SerializationBuffer</Filter>
     </ClCompile>
+    <ClCompile Include="CpuUsage.cpp">
+      <Filter>CpuUsage</Filter>
+    </ClCompile>
+    <ClCompile Include="CrashDump.cpp">
+      <Filter>CrashDump</Filter>
+    </ClCompile>
+    <ClCompile Include="Log.cpp">
+      <Filter>Log_Monitor</Filter>
+    </ClCompile>
+    <ClCompile Include="Monitor.cpp">
+      <Filter>Log_Monitor</Filter>
+    </ClCompile>
+    <ClCompile Include="NetWork.cpp">
+      <Filter>Server\Network</Filter>
+    </ClCompile>
+    <ClCompile Include="Contents.cpp">
+      <Filter>Server\Contents</Filter>
+    </ClCompile>
     <ClCompile Include="Server.cpp">
+      <Filter>Server\OldCode</Filter>
+    </ClCompile>
+    <ClCompile Include="Main.cpp">
       <Filter>Server</Filter>
+    </ClCompile>
+    <ClCompile Include="Test.cpp">
+      <Filter>Server\OldCode</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -31,6 +73,27 @@
     </ClInclude>
     <ClInclude Include="Protocol.h">
       <Filter>Server</Filter>
+    </ClInclude>
+    <ClInclude Include="CpuUsage.h">
+      <Filter>CpuUsage</Filter>
+    </ClInclude>
+    <ClInclude Include="CrashDump.h">
+      <Filter>CrashDump</Filter>
+    </ClInclude>
+    <ClInclude Include="GameDefine.h">
+      <Filter>Server</Filter>
+    </ClInclude>
+    <ClInclude Include="Log.h">
+      <Filter>Log_Monitor</Filter>
+    </ClInclude>
+    <ClInclude Include="Monitor.h">
+      <Filter>Log_Monitor</Filter>
+    </ClInclude>
+    <ClInclude Include="NetWork.h">
+      <Filter>Server\Network</Filter>
+    </ClInclude>
+    <ClInclude Include="Contents.h">
+      <Filter>Server\Contents</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

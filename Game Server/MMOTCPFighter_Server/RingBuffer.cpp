@@ -1,20 +1,17 @@
-﻿#include <cstdlib>
+﻿#include "RingBuffer.h"
+#include <cstdlib>
 #include <cstring>
-#include <algorithm>
-#include "RingBuffer.h"
 
-RingBuffer::RingBuffer() : buf(nullptr), size(0), totalSize(0), writePos(nullptr), readPos(nullptr)
-{
-
-}
+RingBuffer::RingBuffer() : RingBuffer(DEFAULT_SIZE)
+{}
 
 RingBuffer::RingBuffer(int pBufferSize)
 {
 	buf = (char*)malloc(pBufferSize);
 	totalSize = pBufferSize;
 	size = 0;
-	writePos = &buf[0];
-	readPos = &buf[0];
+	writePos = buf;
+	readPos = buf;
 }
 
 RingBuffer::~RingBuffer()
@@ -24,160 +21,120 @@ RingBuffer::~RingBuffer()
 	readPos = nullptr;
 }
 
-int RingBuffer::GetUseSize()
-{
-	return size;
-}
-
-int RingBuffer::GetFreeSize()
-{
-	return totalSize - size;
-}
-
 int RingBuffer::Enqueue(const char* chpData, int pSize)
 {
-	if (pSize > GetFreeSize())
+	if (pSize <= 0 || pSize > GetFreeSize())
 	{
 		return 0;
 	}
 
-	int remainSize = DirectEnqueueSize();
-	// readPos 경계면 이동
-	if (pSize <= remainSize)
+	int toEnd = (int)(buf + totalSize - readPos);		// readPos ~ 버퍼 끝
+	if (pSize <= toEnd)
 	{
 		memcpy(readPos, chpData, pSize);
 	}
 	else
 	{
-		memcpy(readPos, chpData, remainSize);
-		memcpy(&buf[0], chpData + remainSize, pSize - remainSize);
+		memcpy(readPos, chpData, toEnd);					// 끝까지
+		memcpy(buf, chpData + toEnd, pSize - toEnd);		// 나머지는 처음부터
 	}
 
 	MoveRear(pSize);
+	return pSize;
+}
+
+int RingBuffer::Peek(char* chpDest, int pSize) const
+{
+	if (pSize <= 0 || pSize > size)
+	{
+		return 0;
+	}
+
+	int toEnd = (int)(buf + totalSize - writePos);		// writePos ~ 버퍼 끝
+	if (pSize <= toEnd)
+	{
+		memcpy(chpDest, writePos, pSize);
+	}
+	else
+	{
+		memcpy(chpDest, writePos, toEnd);
+		memcpy(chpDest + toEnd, buf, pSize - toEnd);
+	}
 
 	return pSize;
 }
 
 int RingBuffer::Dequeue(char* chpDest, int pSize)
 {
-	if (pSize > GetUseSize())
+	if (Peek(chpDest, pSize) == 0)
 	{
 		return 0;
-	}
-
-	int remainSize = DirectDequeueSize();
-	// writePos 경계면 이동
-	if (pSize <= remainSize)
-	{
-		memcpy(chpDest, writePos, pSize);
-	}
-	else
-	{
-		memcpy(chpDest, writePos, remainSize);
-		memcpy(chpDest + remainSize, &buf[0], pSize - remainSize);
 	}
 
 	MoveFront(pSize);
-
-	return pSize;
-}
-
-int RingBuffer::Peek(char* chpDest, int pSize)
-{
-	if (pSize > GetUseSize())
-	{
-		return 0;
-	}
-
-	int remainSize = DirectDequeueSize();
-	// writePos 경계면 이동
-	if (pSize <= remainSize)
-	{
-		memcpy(chpDest, writePos, pSize);
-	}
-	else
-	{
-		memcpy(chpDest, writePos, remainSize);
-		memcpy(chpDest + remainSize, &buf[0], pSize - remainSize);
-	}
-
 	return pSize;
 }
 
 void RingBuffer::ClearBuffer()
 {
-	memset(buf, 0, totalSize);
 	size = 0;
-	writePos = &buf[0];
-	readPos = &buf[0];
+	writePos = buf;
+	readPos = buf;
 }
 
-// 링 버퍼의 경계를 넘어갈 때, 두 값을 더해서 크기 자체는 맞지만 버퍼는 경계를 넘어서
-// 이후의 값도 쓰거나 읽을 수 있다. 이 부분은 오류가 되기 때문에 고쳐야 함
-int RingBuffer::DirectEnqueueSize()
+int RingBuffer::DirectEnqueueSize() const
 {
-	int enqueueSize = (int)(&buf[totalSize] - readPos);
-	return std::min(GetFreeSize(), enqueueSize);
+	int toEnd = (int)(buf + totalSize - readPos);
+	int freeSize = GetFreeSize();
+	return freeSize < toEnd ? freeSize : toEnd;
 }
 
-int RingBuffer::DirectDequeueSize()
+int RingBuffer::DirectDequeueSize() const
 {
-	int dequeueSize = (int)(&buf[totalSize] - writePos);
-	return std::min(GetUseSize(), dequeueSize);
+	int toEnd = (int)(buf + totalSize - writePos);
+	return size < toEnd ? size : toEnd;
 }
 
 int RingBuffer::MoveRear(int pSize)
 {
-	if (pSize > GetFreeSize())
+	if (pSize < 0 || pSize > GetFreeSize())
 	{
 		return 0;
 	}
 
-	int commitSize = pSize;
+	// 포인터를 버퍼 끝 너머로 먼저 옮기지 않도록 오프셋으로 계산
+	int offset = (int)(readPos - buf) + pSize;
+	if (offset >= totalSize)
+	{
+		offset -= totalSize;
+	}
+	readPos = buf + offset;
 	size += pSize;
 
-	int moveSize = (int)(&buf[totalSize] - readPos);
-	if (pSize >= moveSize)
-	{
-		readPos = &buf[0] + (pSize - moveSize);
-	}
-	else
-	{
-		readPos += pSize;
-	}
-
-	return commitSize;
+	return pSize;
 }
 
 int RingBuffer::MoveFront(int pSize)
 {
-	if (pSize > GetUseSize())
+	if (pSize < 0 || pSize > size)
 	{
 		return 0;
 	}
 
-	int commitSize = pSize;
+	int offset = (int)(writePos - buf) + pSize;
+	if (offset >= totalSize)
+	{
+		offset -= totalSize;
+	}
+	writePos = buf + offset;
 	size -= pSize;
 
-	int moveSize = (int)(&buf[totalSize] - writePos);
-	if (pSize >= moveSize)
+	// 비었으면 위치를 처음으로 → 다음 recv 의 DirectEnqueueSize 가 최대가 됨 (단일 스레드라 안전)
+	if (size == 0)
 	{
-		writePos = &buf[0] + (pSize - moveSize);
-	}
-	else
-	{
-		writePos += pSize;
+		writePos = buf;
+		readPos = buf;
 	}
 
-	return commitSize;
-}
-
-char* RingBuffer::GetFrontBufferPtr()
-{
-	return writePos;
-}
-
-char* RingBuffer::GetRearBufferPtr()
-{
-	return readPos;
+	return pSize;
 }

@@ -2,25 +2,19 @@
 #include <cstdlib>
 #include <cstring>
 
-SerializationBuffer::SerializationBuffer()
-{
-	_buffersize = (unsigned int)PACKET::BUFFER_DEFAULT;
-	_usesize = 0;
-	_readpos = 0;
-	_headersize = 0;
-	_resetsize = 0;
-	_buffer = (char*)malloc(_buffersize);
-}
+SerializationBuffer::SerializationBuffer() : SerializationBuffer(BUFFER_DEFAULT)
+{}
 
 SerializationBuffer::SerializationBuffer(int buffersize)
-{
-	_buffersize = buffersize;
-	_usesize = 0;
-	_readpos = 0;
-	_headersize = 0;
-	_resetsize = 0;
-	_buffer = (char*)malloc(_buffersize);
-}
+	: _buffer((char*)malloc(buffersize))
+	, _bufferSize(buffersize)
+	, _readPos(0)
+	, _writePos(0)
+	, _headerSize(0)
+	, _headerLength(0)
+	, _resetSize(0)
+	, _bError(false)
+{}
 
 SerializationBuffer::~SerializationBuffer()
 {
@@ -29,259 +23,132 @@ SerializationBuffer::~SerializationBuffer()
 
 void SerializationBuffer::clear()
 {
-	_usesize = 0;
-	_readpos = 0;
-	_headersize = 0;
-	_resetsize = 0;
+	_readPos = 0;
+	_writePos = 0;
+	_headerSize = 0;
+	_headerLength = 0;
+	_resetSize = 0;
+	_bError = false;
 }
 
-int SerializationBuffer::moveWritePos(int size)
+bool SerializationBuffer::reserve(int size)
 {
-	if (getDataSize() < size)
+	if (size <= getFreeSize())
 	{
-		return 0;
+		return true;
 	}
 
-	int decommitSize = size;
-	_readpos += size;
-	_usesize -= size;
+	int newSize = _bufferSize > 0 ? _bufferSize : 16;	// 크기 0 으로 만든 버퍼는 0 * 2 = 0 → 무한 루프 방지
+	while (newSize - _readPos < size)
+	{
+		newSize *= 2;
+	}
 
-	return decommitSize;
+	// realloc 결과를 반드시 다시 받는다. 실패하면 기존 _buffer 는 그대로 유효
+	char* newBuffer = (char*)realloc(_buffer, newSize);
+	if (newBuffer == nullptr)
+	{
+		return false;
+	}
+
+	_buffer = newBuffer;
+	_bufferSize = newSize;
+	return true;
 }
 
 int SerializationBuffer::moveReadPos(int size)
 {
-	int remainSize = _buffersize - _usesize;
-	if (size >= remainSize)
+	if (size < 0 || size > getFreeSize())
 	{
-		_buffersize *= 2;
-		int* reallocRet = (int*)realloc(_buffer, _buffersize);
-		if (reallocRet == nullptr)
-		{
-			// 실패 로그
-		}
+		_bError = true;
+		return 0;
 	}
 
-	int commitSize = size;
-	_usesize += size;
-
-	return commitSize;
+	_readPos += size;
+	return size;
 }
 
-int SerializationBuffer::getData(char* dest, int size)
+int SerializationBuffer::moveWritePos(int size)
 {
-	if (getDataSize() < size)
+	if (size < 0 || size > getDataSize())
+	{
+		_bError = true;
+		return 0;
+	}
+
+	_writePos += size;
+	return size;
+}
+
+int SerializationBuffer::putData(const char* src, int size)
+{
+	if (size < 0)
+	{
+		_bError = true;
+		return 0;
+	}
+	if (size == 0)
 	{
 		return 0;
 	}
 
-	memcpy(dest, _buffer + _readpos, size);
-	moveWritePos(size);
-
-	return size;
-}
-
-int SerializationBuffer::putData(char* src, int size)
-{
-	int remainSize = _buffersize - _usesize;
-	if (size >= remainSize)
+	if (!reserve(size))
 	{
-		_buffersize *= 2;
-		int* reallocRet = (int*)realloc(_buffer, _buffersize);
-		if (reallocRet == nullptr)
-		{
-			// 실패 로그
-		}
+		_bError = true;
+		return 0;
 	}
 
-	memcpy(_buffer + _readpos + _usesize, src, size);
-	moveReadPos(size);
-
-	return 0;
+	memcpy(_buffer + _readPos, src, size);
+	_readPos += size;
+	return size;
 }
 
 bool SerializationBuffer::setHeaderSize(int size)
 {
-	_headersize = _usesize;
-	_usesize += size;
+	if (size <= 0 || !reserve(size))
+	{
+		_bError = true;
+		return false;
+	}
 
+	_headerSize = _readPos;			// 헤더가 들어갈 자리의 시작
+	_headerLength = size;
+	_readPos += size;				// 헤더 크기만큼 비워두고 넣는 위치를 뒤로
 	return true;
 }
 
 bool SerializationBuffer::headerWritePos()
 {
-	_resetsize = _usesize;
-	_usesize = _headersize;
-
+	_resetSize = _readPos;			// 지금까지 쓴 끝 위치 기억
+	_readPos = _headerSize;			// 넣는 위치를 헤더 자리로
 	return true;
 }
 
 bool SerializationBuffer::posReset()
 {
-	_usesize = _resetsize;
-
-	return true;
-}
-
-SerializationBuffer& SerializationBuffer::operator=(SerializationBuffer& packet)
-{
-	if (this == &packet)
+	// 헤더를 확보한 크기보다 많이 썼으면 페이로드를 덮어쓴 것
+	if (_readPos > _headerSize + _headerLength)
 	{
-		return *this;
+		_bError = true;
 	}
 
-	this->_buffersize = packet._buffersize;
-	this->_usesize = packet._usesize;
+	_readPos = _resetSize;			// 넣는 위치를 끝으로 복귀
+	return !_bError;
+}
 
-	if (this->_buffer != nullptr)
+int SerializationBuffer::getData(char* dest, int size)
+{
+	if (size == 0)
 	{
-		free(this->_buffer);
+		return 0;
 	}
-	this->_buffer = (char*)malloc(_buffersize);
-	memcpy(this->_buffer, packet._buffer, _buffersize);
-	return *this;
-}
+	if (size < 0 || size > getDataSize())
+	{
+		_bError = true;
+		return 0;
+	}
 
-SerializationBuffer& SerializationBuffer::operator<<(unsigned char value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(char value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(unsigned short value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(short value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(unsigned int value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(int value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(unsigned long value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(long value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(unsigned long long value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(long long value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(float value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator<<(double value)
-{
-	this->putData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(unsigned char& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(char& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(unsigned short& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(short& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(unsigned int& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(int& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(unsigned long& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(long& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(unsigned long long& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(long long& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(float& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
-}
-
-SerializationBuffer& SerializationBuffer::operator>>(double& value)
-{
-	this->getData((char*)&value, sizeof(value));
-	return *this;
+	memcpy(dest, _buffer + _writePos, size);
+	_writePos += size;
+	return size;
 }

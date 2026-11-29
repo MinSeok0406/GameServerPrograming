@@ -25,7 +25,7 @@ struct StackLog
     void* newTop;
 };
 
-constexpr uint64_t ce_logSize = 1 << 5;
+constexpr uint64_t ce_logSize = 1 << 8;
 StackLog g_log[ce_logSize];
 int64_t g_logIndex = -1;
 long g_stopLog = 0;
@@ -51,7 +51,6 @@ private:
     {
         T data;
         Node* next;
-        long alive;
     };
 
     Node* _top;
@@ -103,7 +102,6 @@ void LockFreeStack<T>::push(T data)
 {
     Node* newNode = new Node;
     newNode->data = data;
-    newNode->alive = 1;
 
     Node* top;
     do
@@ -138,11 +136,6 @@ void LockFreeStack<T>::pop(T& data)
             writeLog(LogType::POP, top, next);
 
             if (top->next != next)
-            {
-                g_crashDump.Crash();
-            }
-
-            if (InterlockedExchange(&top->alive, 0) != 1)
             {
                 g_crashDump.Crash();
             }
