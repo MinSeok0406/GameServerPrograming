@@ -135,11 +135,6 @@ void LockFreeStack<T>::pop(T& data)
         {
             writeLog(LogType::POP, top, next);
 
-            if (top->next != next)
-            {
-                g_crashDump.Crash();
-            }
-
             data = top->data;
             delete top;
             break;
