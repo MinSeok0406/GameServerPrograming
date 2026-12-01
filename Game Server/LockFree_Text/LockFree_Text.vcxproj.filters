@@ -5,6 +5,7 @@
     <ClCompile Include="CrashDump.cpp">
       <Filter>DumpClass</Filter>
     </ClCompile>
+    <ClCompile Include="ObjectFreeList.cpp" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="DumpClass">
@@ -15,5 +16,6 @@
     <ClInclude Include="CrashDump.h">
       <Filter>DumpClass</Filter>
     </ClInclude>
+    <ClInclude Include="ObjectFreeList.h" />
   </ItemGroup>
 </Project>

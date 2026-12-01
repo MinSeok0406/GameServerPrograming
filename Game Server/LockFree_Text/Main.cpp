@@ -3,6 +3,7 @@
 #include <process.h>
 #include <Windows.h>
 #include "CrashDump.h"
+#include "ObjectFreeList.h"
 using namespace std;
 
 #pragma comment(lib, "winmm.lib")
@@ -26,17 +27,21 @@ struct StackLog
 };
 
 constexpr uint64_t ce_logSize = 1 << 8;
-StackLog g_log[ce_logSize];
-int64_t g_logIndex = -1;
+StackLog g_logAfter[ce_logSize];
+int64_t g_logAfterIndex = -1;
+
+StackLog g_logBefore[ce_logSize];
+int64_t g_logBeforeIndex = -1;
 long g_stopLog = 0;
 
-void writeLog(LogType type, void* oldTop, void* newTop);
+void writeLogBefore(LogType type, void* oldTop, void* newTop);
+void writeLogAfter(LogType type, void* oldTop, void* newTop);
 
 template<typename T>
 class LockFreeStack
 {
 public:
-    LockFreeStack() : _top(nullptr)
+    LockFreeStack() : _top(0)
     {
 
     }
@@ -53,7 +58,15 @@ private:
         Node* next;
     };
 
-    Node* _top;
+    static constexpr uint64_t ce_addrMask = 0x00007FFF'FFFFFFFFull;
+    static constexpr int ce_cntShift = 47;
+
+    static Node* toNode(uint64_t packed) { return (Node*)(packed & ce_addrMask); }
+    static uint64_t getCnt(uint64_t packed) { return packed >> ce_cntShift; }
+    static uint64_t pack(Node* node, uint64_t cnt) { return (cnt << ce_cntShift) | (uint64_t)node; }
+
+    uint64_t _top;
+    ObjectFreeList<Node> _pool;
 };
 
 LockFreeStack<int> g_stack;
@@ -100,18 +113,25 @@ int wmain()
 template<typename T>
 void LockFreeStack<T>::push(T data)
 {
-    Node* newNode = new Node;
+    Node* newNode = _pool.Alloc();
     newNode->data = data;
 
-    Node* top;
+    if ((uint64_t)newNode & ~ce_addrMask)
+    {
+        g_crashDump.Crash();
+    }
+    
+    uint64_t oldTop;
+    uint64_t newTop;
     do
     {
-        top = _top;
-        newNode->next = top;
-
-        if (InterlockedCompareExchangePointer((PVOID volatile*)&_top, newNode, top) == top)
+        oldTop = _top;
+        newNode->next = toNode(oldTop);
+        newTop = pack(newNode, getCnt(oldTop) + 1);
+        //writeLogBefore(LogType::PUSH, &oldTop, &newTop);
+        if (InterlockedCompareExchange64((LONG64 volatile*)&_top, (LONG64)newNode, oldTop) == oldTop)
         {
-            writeLog(LogType::PUSH, top, newNode);
+            //writeLogAfter(LogType::PUSH, &oldTop, &newTop);
             break;
         }
 
@@ -121,37 +141,56 @@ void LockFreeStack<T>::push(T data)
 template<typename T>
 void LockFreeStack<T>::pop(T& data)
 {
+    uint64_t oldTop;
+    uint64_t newTop;
     Node* top;
     do
     {
-        top = _top;
+        oldTop = _top;
+        top = toNode(oldTop);
         if (top == nullptr)
         {
             g_crashDump.Crash();
         }
 
-        Node* next = top->next;
-        if (InterlockedCompareExchangePointer((PVOID volatile*)&_top, next, top) == top)
+        newTop = pack(top->next, getCnt(oldTop) + 1);
+        //writeLogBefore(LogType::POP, &oldTop, &newTop);
+        if (InterlockedCompareExchange64((LONG64 volatile*)&_top, newTop, oldTop) == oldTop)
         {
-            writeLog(LogType::POP, top, next);
+            //writeLogAfter(LogType::POP, &oldTop, &newTop);
 
             data = top->data;
-            delete top;
+            _pool.Free(top);
             break;
         }
 
     } while (true);
 }
 
-void writeLog(LogType type, void* oldTop, void* newTop)
+void writeLogBefore(LogType type, void* oldTop, void* newTop)
 {
     if (g_stopLog)
     {
         return;
     }
 
-    int64_t cnt = InterlockedIncrement64(&g_logIndex);
-    StackLog& log = g_log[cnt & (ce_logSize - 1)];
+    int64_t cnt = InterlockedIncrement64(&g_logBeforeIndex);
+    StackLog& log = g_logBefore[cnt & (ce_logSize - 1)];
+    log.threadId = GetCurrentThreadId();
+    log.type = type;
+    log.oldTop = oldTop;
+    log.newTop = newTop;
+}
+
+void writeLogAfter(LogType type, void* oldTop, void* newTop)
+{
+    if (g_stopLog)
+    {
+        return;
+    }
+
+    int64_t cnt = InterlockedIncrement64(&g_logAfterIndex);
+    StackLog& log = g_logAfter[cnt & (ce_logSize - 1)];
     log.threadId = GetCurrentThreadId();
     log.type = type;
     log.oldTop = oldTop;

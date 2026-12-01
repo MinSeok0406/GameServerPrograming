@@ -26,7 +26,7 @@ CrashDump::CrashDump()
 
 void CrashDump::Crash()
 {
-	InterlockedExchange(&g_stopLog, 1);
+	//InterlockedExchange(&g_stopLog, 1);
 	int* p = nullptr;
 	*p = 0;
 }
@@ -35,7 +35,7 @@ long __stdcall CrashDump::myExceptionFilter(PEXCEPTION_POINTERS pExceptionPointe
 {
 	SYSTEMTIME stNowTime;
 
-	InterlockedExchange(&g_stopLog, 1);
+	//InterlockedExchange(&g_stopLog, 1);
 	long dumpCount = InterlockedIncrement(&_dumpCount);
 
 	wchar_t filename[MAX_PATH];

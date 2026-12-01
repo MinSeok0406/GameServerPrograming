@@ -1,5 +1,8 @@
 ﻿#pragma once
-#include <vector>
+#include <Windows.h>
+#include <cstdint>
+#include <cstddef>
+#include <new>
 
 // 가비지 컬렉터 만들기 -> 오랫동안 사용되지 않는 메모리 삭제
 // 노드가 메모리 침법을 했을 시 파악할 수 있는 코드 작성
@@ -28,6 +31,13 @@ enum class OBJECTSIZE
 
 uint64_t getObjectSize(unsigned __int64 objectsize);
 
+//------------------------------------------------------------
+// Lock-Free ObjectFreeList
+//  - 프리리스트(_head)는 침습성 락프리 스택
+//  - _head = (17비트 카운터 << 47) | 47비트 주소  → ABA 방지
+//  - 실행 중에는 메모리를 절대 OS/힙에 돌려주지 않음
+//    → 다른 스레드가 가져간 노드의 next를 읽어도 안전
+//------------------------------------------------------------
 template<typename T>
 class ObjectFreeList
 {
@@ -40,114 +50,112 @@ public:
     T* Alloc();
     bool Free(T* object);
 
-    /*void* Alloc(int objectsize);
-    void Free(void* object, int objectsize);*/
-
 private:
     ObjectFreeList(const ObjectFreeList& obj) = delete;
     ObjectFreeList& operator=(const ObjectFreeList& rhs) = delete;
     ObjectFreeList(ObjectFreeList&& obj) = delete;
     ObjectFreeList& operator=(ObjectFreeList&& rhs) = delete;
 
-    #pragma pack(push, 1)
     struct Node
     {
-        uint64_t cookie_front;
-        T data;
-        uint64_t cookie_end;
-        Node* next;
-        bool isUse;
+        uint64_t    cookie_front;
+        T           data;
+        uint64_t    cookie_end;
+        Node*       next;         // 프리리스트 링크 (침투형)
+        long        isUse;         // 1: 사용 중, 0: 풀에 있음
     };
-    #pragma pack(pop)
 
-    Node* _head;
-    uint64_t _countPool;
-    uint64_t _countAlloc;
-    uint64_t _countFree;
-    uint64_t _cookieValue;
-    uint32_t _objectCount;
-    uint32_t _sizeMax;
-    bool _isplacementNew;
+    static constexpr uint64_t   ce_addrMask = 0x00007FFF'FFFFFFFFull;
+    static constexpr int        ce_cntShift = 47;
+
+    static Node*    toNode(uint64_t packed)         { return (Node*)(packed & ce_addrMask); }
+    static uint64_t getCnt(uint64_t packed)         { return packed >> ce_cntShift; }
+    static uint64_t pack(Node* node, uint64_t cnt)  { return (cnt << ce_cntShift) | (uint64_t)node; }
+
+    // 힙에서 새 노드 할당 (풀이 비었을 때만)
+    Node*   createNode();
+
+    // 프리리스트 pop, 비었으면 nullptr
+    Node*   popFree();
+
+    // 프리리스트 push
+    void    pushFree(Node* node);
+
+    // 모든 스레드가 CAS하는 변수 → 캐시라인 단독 사용
+    alignas(64) uint64_t    _head;
+
+    alignas(64) int64_t     _countCreate;
+    uint64_t                _cookieValue;
+    bool                    _isplacementNew;
 };
 
 template<typename T>
 ObjectFreeList<T>::ObjectFreeList(uint32_t objectCount, bool isPlacementNew)
-    : _objectCount(objectCount), _isplacementNew(isPlacementNew), _countPool(0),
-    _countAlloc(0), _countFree(0), _sizeMax(UINT32_MAX)
+    : _head(0), _countCreate(0), _cookieValue((uint64_t)this), _isplacementNew(isPlacementNew)
 {
-    if (objectCount > _sizeMax)
+    for (uint32_t i = 0; i < objectCount; ++i)
     {
-        return;
-    }
+        Node* node = createNode();
 
-    _head = nullptr;
-    _cookieValue = (uint64_t)this;
-
-    if (objectCount > 0)
-    {
-        for (uint32_t i = 0; i < objectCount; ++i)
+        // placement new 모드가 아니면 생성자는 처음 한 번만
+        if (_isplacementNew == false)
         {
-            Node* newNode = static_cast<Node*>(::operator new(sizeof(Node)));
-            newNode->cookie_front = _cookieValue;
-            newNode->cookie_end = _cookieValue;
-            newNode->isUse = false;
-
-            if (isPlacementNew == false)
-            {
-                T* data = new (&(newNode->data)) T;
-            }
-
-            newNode->next = _head;
-            _head = newNode;
-            _countPool++;
+            new (&(node->data)) T;
         }
+
+        pushFree(node);
     }
 }
 
 template<typename T>
 ObjectFreeList<T>::~ObjectFreeList()
 {
-    Node* deleteNode = _head;
-    while (deleteNode != nullptr)
+    int64_t freeCount = 0;
+    Node* node = toNode(_head);
+    while (node != nullptr)
     {
-        Node* nextNode = deleteNode->next;
+        Node* nextNode = node->next;
         if (_isplacementNew == false)
         {
-            deleteNode->data.~T();
+            node->data.~T();
         }
 
-        ::operator delete(deleteNode);
-        deleteNode = nextNode;
-        --_countPool;
+        ::operator delete(node);
+        node = nextNode;
+        ++freeCount;
+    }
+
+    if (freeCount != _countCreate)
+    {
+        // 메모리 누수
     }
 }
 
 template<typename T>
 T* ObjectFreeList<T>::Alloc()
 {
-    Node* node = nullptr;
-    _countAlloc++;
-    if (_head != nullptr)
+    Node* node = popFree();
+    bool isNewNode = false;
+
+    if (node == nullptr)
     {
-        node = _head;
-        _head = node->next;
-        _countPool--;
-        node->isUse = true;
-        if (_isplacementNew)
-        {
-            T* data = new (&(node->data)) T;
-        }
-        
-        return &(node->data);
+        node = createNode();
+        isNewNode = true;
     }
 
-    Node* newNode = static_cast<Node*>(::operator new(sizeof(Node)));
-    newNode->cookie_front = _cookieValue;
-    newNode->cookie_end = _cookieValue;
-    newNode->next = nullptr;
-    newNode->isUse = true;
-    new (&(newNode->data)) T;
-    return &(newNode->data);
+    // 사용 중인 노드가 또 할당됨 = 프리리스트 손상
+    if (InterlockedExchange(&node->isUse, 1) != 0)
+    {
+        // Crash
+    }
+
+    // 새 노드는 모드와 상관없이 생성자 1회, 재사용 노드는 placement new 모드일 때만
+    if (isNewNode || _isplacementNew)
+    {
+        new (&(node->data)) T;
+    }
+
+    return &(node->data);
 }
 
 template<typename T>
@@ -161,100 +169,88 @@ bool ObjectFreeList<T>::Free(T* object)
     // T 타입이 다형성을 가지고 독립적으로 존재하는 두 개의 풀에서
     // 서로 다른 풀에서 Free를 하는 사고를 방지하는 코드가 들어가야함
     Node* node = (Node*)((char*)object - offsetof(Node, data));
+
+    // 다른 풀의 노드이거나 앞뒤로 메모리 침범이 있었는지
     if (node->cookie_front != _cookieValue || node->cookie_end != _cookieValue)
     {
-        __debugbreak();
+        // Crash
         return false;
     }
 
-    if (node->isUse == false)
+    // 1을 받은 스레드 하나만 통과 → 동시 이중 해제도 잡힘
+    if (InterlockedExchange(&node->isUse, 0) != 1)
     {
-        __debugbreak();
+        // Crash
         return false;
     }
 
-    node->isUse = false;
-    _countFree++;
     if (_isplacementNew)
     {
         node->data.~T();
     }
-
-    if (_countPool < _sizeMax)
-    {
-        node->next = _head;
-        _head = node;
-        _countPool++;
-    }
-    else
-    {
-        free(node);
-    }
     
+    pushFree(node);
     return true;
 }
 
-/*template<typename T>
-void* ObjectFreeList<T>::Alloc(int objectsize)
+template<typename T>
+typename ObjectFreeList<T>::Node* ObjectFreeList<T>::createNode()
 {
-    unsigned __int64 size = getObjectSize(objectsize);
+    Node* node = static_cast<Node*>(::operator new(sizeof(Node)));
 
-    if (_head == nullptr)
+    if ((uint64_t)node & ~ce_addrMask)
     {
-        _capacity += size;
-        Node* temp = (Node*)malloc(size);
-        temp->next = _head;
-        _head = temp;
-
-        _chunk.push_back({ temp, size });
-    }
-    else if (_size >= _capacity - size)
-    {
-        _capacity += size;
-        Node* temp = (Node*)malloc(size);
-        temp->next = _head;
-        _head = temp;
-
-        _chunk.push_back({ temp, size });
+        // Crash
     }
 
-    Node* node = _head;
-    _head = node->next;
-    _size += size;
+    node->cookie_front = _cookieValue;
+    node->cookie_end = _cookieValue;
+    node->next = nullptr;
+    node->isUse = 0;
 
-    return (char*)node;
+    InterlockedIncrement64(&_countCreate);
+    return node;
 }
 
 template<typename T>
-void ObjectFreeList<T>::Free(void* object, int objectsize)
+typename ObjectFreeList<T>::Node* ObjectFreeList<T>::popFree()
 {
-    if (object == nullptr)
+    uint64_t oldHead;
+    uint64_t newHead;
+    Node* node;
+    do
     {
-        return;
-    }
-
-    char* target = (char*)object;
-    bool isbelong = false;
-
-    for (const auto& chunk : _chunk)
-    {
-        char* begin = (char*)chunk.begin;
-        char* end = begin + chunk.size;
-
-        if (target >= begin && target < end && (target - begin) % sizeof(Node) == 0)
+        oldHead = _head;
+        node = toNode(oldHead);
+        if (node == nullptr)
         {
-            isbelong = true;
+            return nullptr;
+        }
+
+        newHead = pack(node->next, getCnt(oldHead) + 1);
+        if (InterlockedCompareExchange64((LONG64 volatile*)&_head, (LONG64)newHead, (LONG64)oldHead) == (LONG64)oldHead)
+        {
             break;
         }
-    }
 
-    if (!isbelong)
+    } while (true);
+
+    return node;
+}
+
+template<typename T>
+void ObjectFreeList<T>::pushFree(Node* node)
+{
+    uint64_t oldHead;
+    uint64_t newHead;
+    do
     {
-        __debugbreak();
-        return;
-    }
-
-    Node* node = (Node*)object;
-    node->next = _head;
-    _head = node;
-}*/
+        oldHead = _head;
+        node->next = toNode(oldHead);
+        newHead = pack(node, getCnt(oldHead) + 1);
+        if (InterlockedCompareExchange64((LONG64 volatile*)&_head, (LONG64)newHead, (LONG64)oldHead) == (LONG64)oldHead)
+        {
+            break;
+        }
+    } while (true);
+}

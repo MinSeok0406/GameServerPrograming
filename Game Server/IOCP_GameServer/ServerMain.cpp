@@ -9,6 +9,9 @@ using namespace std;
 
 #define SERVERPORT 6000
 
+uint64_t acceptCount = 0;
+uint64_t acceptCountTotal = 0;
+
 class Contents : public LanServer
 {
 public:
@@ -86,7 +89,10 @@ uint32_t cpuTimeThread(LPVOID param)
         wprintf(L"Processor:%f / Process:%f \n", cpuTime.processorTotal(), cpuTime.processTotal());
         wprintf(L"ProcessorKernel:%f / ProcessKernel:%f \n", cpuTime.processorKernel(), cpuTime.processKernel());
         wprintf(L"ProcessorUser:%f / ProcessUser:%f \n", cpuTime.processorUser(), cpuTime.processUser());
-        Sleep(1000); 
+        acceptCountTotal += acceptCount;
+        wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", acceptCount, acceptCountTotal);
+        acceptCount = 0;
+        Sleep(1000);
     }
 
     return 0;

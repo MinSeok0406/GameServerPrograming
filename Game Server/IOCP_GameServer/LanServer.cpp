@@ -6,6 +6,8 @@
 CrashDump g_crashDump;
 OVERLAPPED g_sendPostOL;
 
+extern uint64_t acceptCount;
+
 bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, unsigned long NumberOfConcurrentThreads)
 {
     WSADATA wsa;
@@ -298,6 +300,7 @@ void LanServer::acceptThread()
             break;
         }
 
+        acceptCount++;
         wchar_t ip[INET_ADDRSTRLEN];
         InetNtop(AF_INET, &clientaddr.sin_addr, ip, INET_ADDRSTRLEN);
         uint16_t port = ntohs(clientaddr.sin_port);
