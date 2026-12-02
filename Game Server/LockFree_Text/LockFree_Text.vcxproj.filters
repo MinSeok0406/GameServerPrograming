@@ -6,6 +6,7 @@
       <Filter>DumpClass</Filter>
     </ClCompile>
     <ClCompile Include="ObjectFreeList.cpp" />
+    <ClCompile Include="Test.cpp" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="DumpClass">

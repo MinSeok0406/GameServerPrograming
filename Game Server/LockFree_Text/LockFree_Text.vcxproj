@@ -145,6 +145,7 @@
     <ClCompile Include="CrashDump.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="ObjectFreeList.cpp" />
+    <ClCompile Include="Test.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="CrashDump.h" />

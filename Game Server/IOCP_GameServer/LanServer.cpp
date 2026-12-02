@@ -66,7 +66,7 @@ bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, u
         return false;
     }
 
-    int listenRet = listen(listen_sock, SOMAXCONN);
+    int listenRet = listen(listen_sock, SOMAXCONN_HINT(60000));
     if (listenRet == SOCKET_ERROR)
     {
         printf("listen : %d\n", WSAGetLastError());
