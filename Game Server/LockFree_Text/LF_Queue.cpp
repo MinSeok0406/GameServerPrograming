@@ -26,7 +26,6 @@ struct StackLog
     LogType type;
     void* oldTop;
     void* newTop;
-    void* oldTopNext;
     void* newTopNext;
 };
 
@@ -35,7 +34,7 @@ StackLog g_log[ce_logSize];
 int64_t g_logIndex = -1;
 long g_stopLog = 0;
 
-void writeLog(LogType type, void* oldTop, void* newTop, void* oldTopNext, void* newTopNext);
+void writeLog(LogType type, void* oldTop, void* newTop, void* newTopNext);
 
 template<typename T>
 class LockFreeQueue
@@ -138,12 +137,12 @@ void LockFreeQueue<T>::enqueue(T data)
         next = pack(newNode, getCnt(tail) + 1);
         if (tnode->next == nullptr)
         {
-            if (InterlockedCompareExchangePointer((PVOID* volatile)&tnode->next, newNode, nullptr) == nullptr)
+            if (InterlockedCompareExchangePointer((PVOID volatile*)&tnode->next, newNode, nullptr) == nullptr)
             {
-                writeLog(LogType::ENQUEUE1, &tail, &_tail, &next, &tnode->next);
-                if (InterlockedCompareExchange64((LONG64* volatile)&_tail, (LONG64)newNode, tail) == tail)
+                writeLog(LogType::ENQUEUE1, &tail, &_tail, tnode->next);
+                if (InterlockedCompareExchange64((LONG64 volatile*)&_tail, (LONG64)newNode, tail) == tail)
                 {
-                    writeLog(LogType::ENQUEUE2, &tail, &_tail, &next, &tnode->next);
+                    writeLog(LogType::ENQUEUE2, &tail, &_tail, tnode->next);
                     break;
                 }
             }
@@ -171,7 +170,6 @@ void LockFreeQueue<T>::dequeue(T& data)
         hnode = toNode(head);
         if (hnode->next == nullptr)
         {
-            g_crashDump.Crash();
             return;
         }
 
@@ -188,7 +186,7 @@ void LockFreeQueue<T>::dequeue(T& data)
     InterlockedAdd(&_size, -1);
 }
 
-void writeLog(LogType type, void* oldTop, void* newTop, void* oldTopNext, void* newTopNext)
+void writeLog(LogType type, void* oldTop, void* newTop, void* newTopNext)
 {
     if (g_stopLog)
     {
@@ -201,7 +199,6 @@ void writeLog(LogType type, void* oldTop, void* newTop, void* oldTopNext, void* 
     log.type = type;
     log.oldTop = oldTop;
     log.newTop = newTop;
-    log.oldTopNext = oldTopNext;
     log.newTopNext = newTopNext;
 }
 
