@@ -73,8 +73,8 @@ void Monitor()
 
 	wprintf(L"\n=============== TCPFighter Server [%02u:%02u:%02u] ===============\n",
 		upSec / 3600, (upSec / 60) % 60, upSec % 60);
-	wprintf(L" Loop/s     : %-10u  Frame/s   : %u  (skip total %llu)\n",
-		g_monitor._loopCount, g_monitor._frameCount, g_monitor._totalFrameSkip);
+	wprintf(L" Loop/s     : %-10u  Update/s  : %u  (max delta %u ms)\n",
+		g_monitor._loopCount, g_monitor._frameCount, g_monitor._maxDeltaTime);
 	wprintf(L" Session    : %-10u  Character : %u\n",
 		g_monitor._sessionCount, g_monitor._characterCount);
 	wprintf(L" Accept/s   : %-10u  (total %llu)\n",
@@ -100,6 +100,7 @@ void Monitor()
 	// 1초 값 초기화 (현재 값 / 누적 값은 유지)
 	g_monitor._loopCount = 0;
 	g_monitor._frameCount = 0;
+	g_monitor._maxDeltaTime = 0;
 	g_monitor._acceptCount = 0;
 	g_monitor._recvPacketCount = 0;
 	g_monitor._sendPacketCount = 0;

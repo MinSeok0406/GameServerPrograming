@@ -63,6 +63,9 @@
     <ClCompile Include="Test.cpp">
       <Filter>Server\OldCode</Filter>
     </ClCompile>
+    <ClCompile Include="MakePacket.cpp">
+      <Filter>Server\Network</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="RingBuffer.h">
@@ -94,6 +97,9 @@
     </ClInclude>
     <ClInclude Include="Contents.h">
       <Filter>Server\Contents</Filter>
+    </ClInclude>
+    <ClInclude Include="MakePacket.h">
+      <Filter>Server\Network</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "MMOTCPFi.fd911968\\x64\\Release\\MakePacket.obj",
+            "outputs": [
+                "MMOTCPFi.fd911968\\x64\\Release\\MakePacket.h.obj.dt.module.json",
+                "MMOTCPFi.fd911968\\x64\\Release\\MakePacket.h.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}

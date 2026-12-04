@@ -33,6 +33,7 @@ struct st_MONITOR
 	// 1초마다 0 으로 초기화
 	unsigned int		_loopCount;			// 메인 루프 횟수
 	unsigned int		_frameCount;		// Update 프레임 실행 횟수 (25 가 나와야 정상)
+	unsigned int		_maxDeltaTime;		// 1초 동안 가장 컸던 Update 간격(ms)
 	unsigned int		_acceptCount;
 	unsigned int		_recvPacketCount;
 	unsigned int		_sendPacketCount;
@@ -47,7 +48,6 @@ struct st_MONITOR
 	// 누적
 	unsigned long long	_totalAccept;
 	unsigned long long	_totalDisconnect[dfDISCONNECT_MAX];
-	unsigned long long	_totalFrameSkip;	// 따라잡지 않고 버린 프레임 수
 };
 
 extern st_MONITOR g_monitor;

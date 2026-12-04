@@ -4,6 +4,7 @@
 #include <WS2tcpip.h>
 #include <Windows.h>
 #include <cstdint>
+#include "GameDefine.h"
 #include "SerializationBuffer.h"
 #include "RingBuffer.h"
 
@@ -16,23 +17,6 @@ struct st_HEADER
     unsigned char	_bySize;			// 패킷 사이즈.
     unsigned char	_byType;			// 패킷타입.
 };
-
-#pragma pack(push, 1)
-struct st_SESSION
-{
-    SOCKET          _socket;
-    unsigned int    _dwSessionID;
-    wchar_t         _ip[INET_ADDRSTRLEN];
-    unsigned short  _port;
-    RingBuffer      _recvQ{ RECVBUFSIZE };
-    RingBuffer      _sendQ{ SENDBUFSIZE };
-    unsigned int    _dwAction;
-    unsigned char   _byDirection;
-    short           _shX;
-    short           _shY;
-    char            _chHP;
-};
-#pragma pack(pop)
 
 #pragma pack(push, 1)
 #define	dfPACKET_SC_CREATE_MY_CHARACTER			0

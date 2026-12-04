@@ -1,11 +1,36 @@
 ﻿#include "Network.h"
-#include "GameDefine.h"
+#include "Contents.h"
 #include "Log.h"
+#include "Monitor.h"
+#include <unordered_map>
+#include <vector>
 #include <cstring>
 
 #pragma comment(lib, "Ws2_32.lib")
+#pragma comment(lib, "Winmm.lib")
 
-static SOCKET g_listenSocket = INVALID_SOCKET;
+SOCKET g_listenSocket = INVALID_SOCKET;
+
+//---------------------------------------------------------------
+// 세션 관리
+//
+// g_sessionMap 을 순회하면서 select 를 하는 도중에는 맵을 바꾸지 않는다.
+//   - 새로 접속한 세션 → g_acceptList 에 모았다가 루프 끝에 맵에 추가
+//   - 끊긴 세션       → g_disconnectList 에 모았다가 루프 끝에 삭제
+// unordered_map 은 추가할 때 rehash 가 일어나면 순회 중인 iterator 가 무효화되기 때문.
+//---------------------------------------------------------------
+std::unordered_map<SOCKET, st_SESSION*>		g_sessionMap;
+std::vector<st_SESSION*>					g_acceptList;
+std::vector<st_SESSION*>					st_disconnectList;
+static unsigned int							g_id = 0;
+
+bool selectSocket(fd_set* rset, fd_set* wset);
+bool netProc_Accept();
+bool netProc_Recv(st_SESSION* session);
+bool netProc_Send(st_SESSION* session);
+st_SESSION* fcreateSession(SOCKET clientSocket, SOCKADDR_IN* clientaddr);
+st_SESSION* findSession(SOCKET sock);
+bool releaseSessions();
 
 bool netStartUp()
 {
@@ -77,13 +102,28 @@ bool netStartUp()
 		return false;
 	}
 
+	g_sessionMap.reserve(20000);
+	g_acceptList.reserve(1000);
+	st_disconnectList.reserve(1000);
+
 	_LOG(dfLOG_LEVEL_SYSTEM, L"Listen OK (port %d)", SERVERPORT);
 	return true;
 }
 
-void netCleanUp()
+bool netCleanUp()
 {
-	// TODO 2단계: 전체 세션 끊기 / 정리
+	// 아직 맵에 들어가지 않은 새 세션까지 포함해서 전부 끊고 정리
+	for (st_SESSION* session : g_acceptList)
+	{
+		g_sessionMap.insert(std::make_pair(session->_socket, session));
+	}
+	g_acceptList.clear();
+
+	for (auto& pair : g_sessionMap)
+	{
+		fdisconnect(pair.second, dfDISCONNECT_SHUTDOWN);
+	}
+	releaseSessions();
 
 	if (g_listenSocket != INVALID_SOCKET)
 	{
@@ -91,9 +131,95 @@ void netCleanUp()
 		g_listenSocket = INVALID_SOCKET;
 	}
 	WSACleanup();
+
+	return true;
 }
 
-void netIOProcess()
+//---------------------------------------------------------------
+// 네트워크 처리
+//
+// 1. 세션을 64개씩 묶어서 select (첫 묶음에는 리슨 소켓 포함)
+//    - FD_SET 매크로는 중복 검사로 선형 검색을 하므로 fd_array 에 직접 넣는다
+//    - 묶음을 만들면서 타임아웃도 같이 확인 (세션 순회를 한 번만 하기 위해)
+// 2. 새 세션을 맵에 추가
+// 3. 끊긴 세션 삭제
+//---------------------------------------------------------------
+bool netIOProcess()
 {
-	// TODO 2단계: 세션 64개 단위 select → accept / recv / send
+	const unsigned int now = timeGetTime();
+
+	fd_set rset;
+	fd_set wset;
+	rset.fd_count = 0;
+	wset.fd_count = 0;
+
+	rset.fd_array[rset.fd_count++] = g_listenSocket;
+
+	for (auto& pair : g_sessionMap)
+	{
+		st_SESSION* session = pair.second;
+		if (session->_bDisconnect)
+		{
+			continue;
+		}
+
+		if (now - session->_dwLastRecvTime >= dfNETWORK_PACKET_RECV_TIMEOUT)
+		{
+			fdisconnect(session, dfDISCONNECT_TIMEOUT);
+			continue;
+		}
+
+		rset.fd_array[rset.fd_count++] = session->_socket;
+	}
+
+	return true;
+}
+
+bool fdisconnect(st_SESSION* session, int reason)
+{
+
+
+	return true;
+}
+
+bool sendPacket_Unicast(st_SESSION* session, SerializationBuffer* packet)
+{
+
+
+	return true;
+}
+
+bool selectSocket(fd_set* rset, fd_set* wset)
+{
+	return false;
+}
+
+bool netProc_Accept()
+{
+	return false;
+}
+
+bool netProc_Recv(st_SESSION* session)
+{
+	return false;
+}
+
+bool netProc_Send(st_SESSION* session)
+{
+	return false;
+}
+
+st_SESSION* fcreateSession(SOCKET clientSocket, SOCKADDR_IN* clientaddr)
+{
+	return nullptr;
+}
+
+st_SESSION* findSession(SOCKET sock)
+{
+	return nullptr;
+}
+
+bool releaseSessions()
+{
+	return false;
 }

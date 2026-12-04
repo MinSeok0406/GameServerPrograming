@@ -3,9 +3,12 @@
 #include <cstdint>
 #include <cstddef>
 #include <new>
+#include "CrashDump.h"
 
 // 가비지 컬렉터 만들기 -> 오랫동안 사용되지 않는 메모리 삭제
 // 노드가 메모리 침법을 했을 시 파악할 수 있는 코드 작성
+
+extern CrashDump g_crashDump;
 
 enum class OBJECTSIZE
 {
@@ -43,7 +46,7 @@ class ObjectFreeList
 {
 public:
 
-    ObjectFreeList() { }
+    ObjectFreeList() : ObjectFreeList(1000, false) { }
     ObjectFreeList(uint32_t objectCount, bool isPlacementNew);
     virtual ~ObjectFreeList();
 
@@ -61,7 +64,7 @@ private:
         uint64_t    cookie_front;
         T           data;
         uint64_t    cookie_end;
-        Node*       next;         // 프리리스트 링크 (침투형)
+        Node*       next;         // 프리리스트 링크 (침습형)
         long        isUse;         // 1: 사용 중, 0: 풀에 있음
     };
 
@@ -147,6 +150,7 @@ T* ObjectFreeList<T>::Alloc()
     if (InterlockedExchange(&node->isUse, 1) != 0)
     {
         // Crash
+        g_crashDump.Crash();
     }
 
     // 새 노드는 모드와 상관없이 생성자 1회, 재사용 노드는 placement new 모드일 때만
@@ -174,6 +178,7 @@ bool ObjectFreeList<T>::Free(T* object)
     if (node->cookie_front != _cookieValue || node->cookie_end != _cookieValue)
     {
         // Crash
+        g_crashDump.Crash();
         return false;
     }
 
@@ -181,6 +186,7 @@ bool ObjectFreeList<T>::Free(T* object)
     if (InterlockedExchange(&node->isUse, 0) != 1)
     {
         // Crash
+        g_crashDump.Crash();
         return false;
     }
 
@@ -201,6 +207,7 @@ typename ObjectFreeList<T>::Node* ObjectFreeList<T>::createNode()
     if ((uint64_t)node & ~ce_addrMask)
     {
         // Crash
+        g_crashDump.Crash();
     }
 
     node->cookie_front = _cookieValue;

@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "CreatePr.769c7a56\\x64\\Release\\Main.obj",
+            "outputs": [
+                "CreatePr.769c7a56\\x64\\Release\\Main.cpp.obj.dt.module.json",
+                "CreatePr.769c7a56\\x64\\Release\\Main.cpp.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}

@@ -1,13 +1,32 @@
 ﻿#pragma once
 #include <WinSock2.h>
+#include <WS2tcpip.h>
 #include <Windows.h>
+#include "Protocol.h"
 
 //---------------------------------------------------------------
 // 네트워크부
-//
-// 1단계: 리슨 소켓 생성 / 정리만
-// 2단계: 세션 관리, select 64개 단위 분할, 송수신, 끊김 처리
 //---------------------------------------------------------------
+#define dfACCEPT_LIMIT                  100
+
+struct st_SESSION
+{
+    SOCKET          _socket;
+    unsigned int    _dwSessionID;
+    wchar_t         _ip[INET_ADDRSTRLEN];
+    unsigned short  _port;
+    RingBuffer      _recvQ { RECVBUFSIZE };
+    RingBuffer      _sendQ { SENDBUFSIZE };
+    unsigned int    _dwLastRecvTime;
+    bool            _bDisconnect;
+};
+
 bool netStartUp();		// 윈속 초기화, 리슨 소켓 생성 및 listen
-void netCleanUp();		// 전체 세션 / 리슨 소켓 정리, 윈속 정리
-void netIOProcess();	// 네트워크 송수신 처리 (2단계)
+bool netCleanUp();		// 전체 세션 / 리슨 소켓 정리, 윈속 정리
+bool netIOProcess();	
+
+// 끊김 표시
+bool fdisconnect(st_SESSION* session, int reason);
+
+// 패킷 송신 (SendQ 에 넣기)
+bool sendPacket_Unicast(st_SESSION* session, SerializationBuffer* packet);

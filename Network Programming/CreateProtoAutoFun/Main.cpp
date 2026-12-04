@@ -118,8 +118,8 @@ int wmain()
 			break;
 		}
 
-		int len = strlen(result);
-		int writeRet = fwrite(result, len, 1, fp);
+		int len = (int)strlen(result);
+		int writeRet = (int)fwrite(result, len, 1, fp);
 		fclose(fp);
 	}
 

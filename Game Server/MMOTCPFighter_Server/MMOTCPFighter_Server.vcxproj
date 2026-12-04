@@ -146,6 +146,7 @@
     <ClInclude Include="CrashDump.h" />
     <ClInclude Include="GameDefine.h" />
     <ClInclude Include="Log.h" />
+    <ClInclude Include="MakePacket.h" />
     <ClInclude Include="Monitor.h" />
     <ClInclude Include="NetWork.h" />
     <ClInclude Include="Protocol.h" />
@@ -158,6 +159,7 @@
     <ClCompile Include="CrashDump.cpp" />
     <ClCompile Include="Log.cpp" />
     <ClCompile Include="Main.cpp" />
+    <ClCompile Include="MakePacket.cpp" />
     <ClCompile Include="Monitor.cpp" />
     <ClCompile Include="NetWork.cpp" />
     <ClCompile Include="RingBuffer.cpp" />
