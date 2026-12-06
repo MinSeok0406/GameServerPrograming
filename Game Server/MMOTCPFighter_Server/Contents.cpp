@@ -3,18 +3,30 @@
 #include "MakePacket.h"
 #include "GameDefine.h"
 #include "Log.h"
-#include "Monitor.h"
+#include "ServerMonitor.h"
+#include <unordered_map>
+#include <cstdlib>
+#include <ctime>
 
 #pragma comment(lib, "Winmm.lib")
 
-static unsigned int g_lastUpdateTime;	// 마지막으로 Update 를 실행한 시각
+std::unordered_map<unsigned int, st_CHARACTER*> g_characterMap;		// key = 세션 ID
+unsigned int									g_lastUpdateTime;	// 마지막으로 Update 를 실행한 시각
 
-static void updateCharacter(unsigned int deltaTime);
-static bool netPacketProc_Echo(st_SESSION* session, SerializationBuffer* packet);
+bool updateCharacter(unsigned int deltaTime);
+bool netPacketProc_MoveStart(st_SESSION* session, SerializationBuffer* packet);
+bool netPacketProc_MoveStop(st_SESSION* session, SerializationBuffer* packet);
+bool netPacketProc_Attack1(st_SESSION* session, SerializationBuffer* packet);
+bool netPacketProc_Attack2(st_SESSION* session, SerializationBuffer* packet);
+bool netPacketProc_Attack3(st_SESSION* session, SerializationBuffer* packet);
+bool netPacketProc_Echo(st_SESSION* session, SerializationBuffer* packet);
 
-void contentsInit()
+bool contentsInit()
 {
+	srand((unsigned int)time(nullptr));
+	g_characterMap.reserve(20000);
 	g_lastUpdateTime = timeGetTime();
+	return true;
 }
 
 //---------------------------------------------------------------
@@ -31,13 +43,13 @@ void contentsInit()
 //   14,000 캐릭터를 루프마다 도는 비용도 크다.
 //   → 최소 dfFRAME_MS(40ms) 가 지났을 때만 실행. 실제 이동량은 델타로 계산.
 //---------------------------------------------------------------
-void Update()
+bool Update()
 {
 	const unsigned int now = timeGetTime();
 	const unsigned int deltaTime = now - g_lastUpdateTime;
 	if (deltaTime < dfFRAME_MS)
 	{
-		return;
+		return false;
 	}
 	g_lastUpdateTime = now;
 
@@ -46,41 +58,514 @@ void Update()
 		_LOG(dfLOG_LEVEL_ERROR, L"Update delayed : %u ms", deltaTime);
 	}
 
-	if (deltaTime > g_monitor._maxDeltaTime)
-	{
-		g_monitor._maxDeltaTime = deltaTime;
-	}
-	++g_monitor._frameCount;
+	updateMonitorMax(&g_serverMonitor._maxDeltaTime, (long)deltaTime);
+	++g_serverMonitor._totalFrame;
 
 	updateCharacter(deltaTime);
+
+	return true;
 }
 
-static void updateCharacter(unsigned int deltaTime)
+// 8방향별 이동 방향 (dfPACKET_MOVE_DIR_LL ~ LD 순서)
+const float g_moveDirX[8] = { -1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, -1.0f };
+const float g_moveDirY[8] = { 0.0f, -1.0f, -1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f };
+
+// 초당 이동 속도 = 프레임당 속도 * 초당 프레임 → 클라이언트와 같은 속도 (X 150px, Y 100px)
+const float g_speedX = (float)(dfSPEED_PLAYER_X * dfFRAME_FPS);
+const float g_speedY = (float)(dfSPEED_PLAYER_Y * dfFRAME_FPS);
+
+// 좌표는 [LEFT, RIGHT) x [TOP, BOTTOM) → 갈 수 있는 끝은 RIGHT - 1, BOTTOM - 1
+const float g_minX = (float)dfRANGE_MOVE_LEFT;
+const float g_maxX = (float)(dfRANGE_MOVE_RIGHT - 1);
+const float g_minY = (float)dfRANGE_MOVE_TOP;
+const float g_maxY = (float)(dfRANGE_MOVE_BOTTOM - 1);
+
+//---------------------------------------------------------------
+// 이번 이동량 중 맵 안에 머무를 수 있는 비율 (1 = 전부 이동 가능, 0 = 못 움직임)
+//---------------------------------------------------------------
+float limitMoveRatio(float ratio, float pos, float move, float minPos, float maxPos)
 {
+	float limit = 1.0f;
+	if (move > 0.0f && pos + move > maxPos)
+	{
+		limit = (maxPos - pos) / move;
+	}
+	else if (move < 0.0f && pos + move < minPos)
+	{
+		limit = (minPos - pos) / move;
+	}
 
+	if (limit < 0.0f)
+	{
+		limit = 0.0f;
+	}
+	return limit < ratio ? limit : ratio;
 }
 
+float clampPosition(float pos, float minPos, float maxPos)
+{
+	if (pos < minPos)
+	{
+		return minPos;
+	}
+
+	if (pos > maxPos)
+	{
+		return maxPos;
+	}
+
+	return pos;
+}
+
+bool moveCharacter(st_CHARACTER* character, float seconds)
+{
+	const float moveX = g_moveDirX[character->_dwAction] * g_speedX * seconds;
+	const float moveY = g_moveDirY[character->_dwAction] * g_speedY * seconds;
+
+	float ratio = 1.0f;
+	ratio = limitMoveRatio(ratio, character->_fX, moveX, g_minX, g_maxX);
+	ratio = limitMoveRatio(ratio, character->_fY, moveY, g_minY, g_maxY);
+
+	// 실수 계산 오차로 끝을 아주 조금 넘는 경우까지 막기 위해 한 번 더 맞춘다
+	character->_fX = clampPosition(character->_fX + moveX * ratio, g_minX, g_maxX);
+	character->_fY = clampPosition(character->_fY + moveY * ratio, g_minY, g_maxY);
+
+	character->_shX = (short)character->_fX;
+	character->_shY = (short)character->_fY;
+
+	return true;
+}
+
+bool updateCharacter(unsigned int deltaTime)
+{
+	const float seconds = (float)deltaTime / 1000.0f;
+
+	for (auto& pair : g_characterMap)
+	{
+		st_CHARACTER* character = pair.second;
+
+		if (character->_dwAction > dfPACKET_MOVE_DIR_LD || character->_pSession->_bDisconnect)
+		{
+			continue;
+		}
+
+		moveCharacter(character, seconds);
+	}
+
+	return true;
+}
+
+//---------------------------------------------------------------
+// 캐릭터 생성 (접속 직후, 네트워크부의 fcreateSession 에서 호출)
+//
+// 1. 본인에게 CREATE_MY_CHARACTER
+// 2. 주변 사람들에게 내 CREATE_OTHER_CHARACTER
+// 3. 나에게 주변 캐릭터들의 CREATE_OTHER_CHARACTER (이동 중이면 MOVE_START 도)
+//---------------------------------------------------------------
+bool createCharacter(st_SESSION* session)
+{
+	st_CHARACTER* character = new st_CHARACTER;
+	character->_pSession = session;
+	character->_dwSessionID = session->_dwSessionID;
+	character->_dwAction = dfACTION_STAND;
+	character->_byDirection = dfPACKET_MOVE_DIR_RR;
+/*	character->_shX = (short)(dfRANGE_MOVE_LEFT + rand() % (dfRANGE_MOVE_RIGHT - dfRANGE_MOVE_LEFT));
+	character->_shY = (short)(dfRANGE_MOVE_TOP + rand() % (dfRANGE_MOVE_BOTTOM - dfRANGE_MOVE_TOP));*/
+	character->_shX = (short)(1500);
+	character->_shY = (short)(1500);
+	character->_fX = (float)character->_shX;
+	character->_fY = (float)character->_shY;
+	character->_chHP = dfPLAYER_HP_MAX;
+
+	g_characterMap.insert(std::make_pair(character->_dwSessionID, character));
+	g_serverMonitor._characterCount = (unsigned int)g_characterMap.size();
+
+	SerializationBuffer packet;
+
+	// 1. 본인에게 내 캐릭터
+	packet.clear();
+	npfCreateCharacter(&packet, character->_dwSessionID, character->_byDirection,
+		character->_shX, character->_shY, character->_chHP);
+	sendPacket_Unicast(session, &packet);
+
+	// 2. 주변에 내 캐릭터
+	packet.clear();
+	npfCreateOtherCharacter(&packet, character->_dwSessionID, character->_byDirection,
+		character->_shX, character->_shY, character->_chHP);
+	sendPacket_Around(session, &packet);
+
+	// 3. 나에게 주변 캐릭터들
+	for (auto& pair : g_characterMap)
+	{
+		st_CHARACTER* other = pair.second;
+		if (other == character)
+		{
+			continue;
+		}
+
+		packet.clear();
+		npfCreateOtherCharacter(&packet, other->_dwSessionID, other->_byDirection,
+			other->_shX, other->_shY, other->_chHP);
+		sendPacket_Unicast(session, &packet);
+
+		if (other->_dwAction != dfACTION_STAND)
+		{
+			packet.clear();
+			npfMoveStart(&packet, other->_dwSessionID, (unsigned char)other->_dwAction,
+				other->_shX, other->_shY);
+			sendPacket_Unicast(session, &packet);
+		}
+	}
+		
+	_LOG(dfLOG_LEVEL_DEBUG, L"Create character id %u (%d, %d)", character->_dwSessionID, character->_shX, character->_shY);
+
+	return true;
+}
+
+//---------------------------------------------------------------
+// 캐릭터 삭제 (세션 삭제 직전, 네트워크부의 releaseSessions 에서 호출)
+//
+// 주변에 DELETE 를 먼저 보내고 맵에서 지운다.
+// (6단계에서 주변을 찾을 때 캐릭터의 섹터 정보가 필요하므로 순서 유지)
+//---------------------------------------------------------------
+bool deleteCharacter(st_SESSION* session)
+{
+	auto iter = g_characterMap.find(session->_dwSessionID);
+	if (iter == g_characterMap.end())
+	{
+		return false;
+	}
+	st_CHARACTER* character = iter->second;
+
+	SerializationBuffer packet;
+	packet.clear();
+	npfDeleteCharacter(&packet, character->_dwSessionID);
+	sendPacket_Around(session, &packet);
+
+	g_characterMap.erase(iter);
+	g_serverMonitor._characterCount = (unsigned int)g_characterMap.size();
+
+	_LOG(dfLOG_LEVEL_DEBUG, L"Delete character id %u", character->_dwSessionID);
+	delete character;
+
+	return true;
+}
+
+st_CHARACTER* findCharacter(unsigned int sessionID)
+{
+	auto iter = g_characterMap.find(sessionID);
+	if (iter == g_characterMap.end())
+	{
+		return nullptr;
+	}
+
+	return iter->second;
+}
+
+bool sendPacket_Broadcast(st_SESSION* session, SerializationBuffer* packet)
+{
+	for (auto& pair : g_characterMap)
+	{
+		st_CHARACTER* character = pair.second;
+		if (character->_pSession == session)
+		{
+			continue;
+		}
+		sendPacket_Unicast(character->_pSession, packet);
+	}
+
+	return true;
+}
+
+bool sendPacket_Around(st_SESSION* session, SerializationBuffer* packet, bool sendMe)
+{
+	if (sendMe)
+	{
+		sendPacket_Unicast(session, packet);
+	}
+
+	sendPacket_Broadcast(session, packet);
+
+	return true;
+}
 
 bool packetProc(st_SESSION* session, unsigned char packetType, SerializationBuffer* packet)
 {
 	switch (packetType)
 	{
+	case dfPACKET_CS_MOVE_START:
+		return netPacketProc_MoveStart(session, packet);
+	case dfPACKET_CS_MOVE_STOP:
+		return netPacketProc_MoveStop(session, packet);
+	case dfPACKET_CS_ATTACK1:
+		return netPacketProc_Attack1(session, packet);
+	case dfPACKET_CS_ATTACK2:
+		return netPacketProc_Attack2(session, packet);
+	case dfPACKET_CS_ATTACK3:
+		return netPacketProc_Attack3(session, packet);
 	case dfPACKET_CS_ECHO:
 		return netPacketProc_Echo(session, packet);
-	case dfPACKET_CS_MOVE_START:
-		return packet->getDataSize() == sizeof(st_CS_MOVE_START);
-	case dfPACKET_CS_MOVE_STOP:
-		return packet->getDataSize() == sizeof(st_CS_MOVE_STOP);
-	case dfPACKET_CS_ATTACK1:
-		return packet->getDataSize() == sizeof(st_CS_ATTACK1);
-	case dfPACKET_CS_ATTACK2:
-		return packet->getDataSize() == sizeof(st_CS_ATTACK2);
-	case dfPACKET_CS_ATTACK3:
-		return packet->getDataSize() == sizeof(st_CS_ATTACK3);
+
+	default:
+		return false;
 	}
 }
 
-static bool netPacketProc_Echo(st_SESSION* session, SerializationBuffer* packet)
+// 8방향 → 바라보는 방향 (좌 / 우). 위 / 아래는 지금 방향 유지
+unsigned char toFacingDirection(unsigned char direction, unsigned char current)
+{
+	switch (direction)
+	{
+	case dfPACKET_MOVE_DIR_LL:
+	case dfPACKET_MOVE_DIR_LU:
+	case dfPACKET_MOVE_DIR_LD:
+		return dfPACKET_MOVE_DIR_LL;
+
+	case dfPACKET_MOVE_DIR_RR:
+	case dfPACKET_MOVE_DIR_RU:
+	case dfPACKET_MOVE_DIR_RD:
+		return dfPACKET_MOVE_DIR_RR;
+
+	default:
+		return current;
+	}
+}
+
+//---------------------------------------------------------------
+// 클라이언트가 보낸 좌표 확인
+//
+// - 서버 좌표와 dfERROR_RANGE 이하로 차이 나고 맵 안이면 → 클라이언트 좌표를 믿고 서버 좌표를 맞춘다
+// - 그 외에는 → 서버 좌표를 그대로 쓰고, 주변(본인 포함)에 SYNC 를 보내 클라이언트를 맞춘다
+//---------------------------------------------------------------
+bool checkPosition(st_CHARACTER* character, short x, short y)
+{
+	const bool inMap = (x >= dfRANGE_MOVE_LEFT && x < dfRANGE_MOVE_RIGHT &&
+		y >= dfRANGE_MOVE_TOP && y < dfRANGE_MOVE_BOTTOM);
+
+	if (inMap && abs(character->_shX - x) <= dfERROR_RANGE && abs(character->_shY - y) <= dfERROR_RANGE)
+	{
+		character->_shX = x;
+		character->_shY = y;
+		character->_fX = (float)x;
+		character->_fY = (float)y;
+		return true;
+	}
+
+	_LOG(dfLOG_LEVEL_DEBUG, L"Sync id %u : client (%d, %d) server (%d, %d)",
+		character->_dwSessionID, x, y, character->_shX, character->_shY);
+
+	SerializationBuffer packet;
+	packet.clear();
+	npfSync(&packet, character->_dwSessionID, character->_shX, character->_shY);
+	sendPacket_Around(character->_pSession, &packet, true);
+	++g_serverMonitor._totalSync;
+
+	return true;
+}
+
+bool netPacketProc_MoveStart(st_SESSION* session, SerializationBuffer* packet)
+{
+	if (packet->getDataSize() != sizeof(st_CS_MOVE_START))
+	{
+		return false;
+	}
+
+	unsigned char direction;
+	short x;
+	short y;
+	*packet >> direction >> x >> y;
+
+	if (direction > dfPACKET_MOVE_DIR_LD)
+	{
+		return false;
+	}
+
+	st_CHARACTER* character = findCharacter(session->_dwSessionID);
+	if (character == nullptr)
+	{
+		_LOG(dfLOG_LEVEL_ERROR, L"MoveStart : no character id %u", session->_dwSessionID);
+		return false;
+	}
+
+	checkPosition(character, x, y);
+
+	character->_dwAction = direction;
+	character->_byDirection = toFacingDirection(direction, character->_byDirection);
+
+	// TODO : 섹터 갱신
+
+	
+	SerializationBuffer sendPacket;
+	sendPacket.clear();
+	npfMoveStart(&sendPacket, character->_dwSessionID, direction, character->_shX, character->_shY);
+	sendPacket_Around(session, &sendPacket);
+
+	return true;
+}
+
+bool netPacketProc_MoveStop(st_SESSION* session, SerializationBuffer* packet)
+{
+	if (packet->getDataSize() != sizeof(st_CS_MOVE_STOP))
+	{
+		return false;
+	}
+
+	unsigned char direction;
+	short x;
+	short y;
+	*packet >> direction >> x >> y;
+
+	if (direction > dfPACKET_MOVE_DIR_LD)
+	{
+		return false;
+	}
+
+	st_CHARACTER* character = findCharacter(session->_dwSessionID);
+	if (character == nullptr)
+	{
+		_LOG(dfLOG_LEVEL_ERROR, L"MoveStop : no character id %u", session->_dwSessionID);
+		return false;
+	}
+
+	checkPosition(character, x, y);
+
+	character->_dwAction = dfACTION_STAND;
+	character->_byDirection = toFacingDirection(direction, character->_byDirection);
+
+	// TODO : 섹터 갱신
+
+	SerializationBuffer sendPacket;
+	sendPacket.clear();
+	npfMoveStop(&sendPacket, character->_dwSessionID, character->_byDirection, character->_shX, character->_shY);
+	sendPacket_Around(session, &sendPacket);
+
+	return true;
+}
+
+struct st_ATTACK_INFO
+{
+	int _rangeX;
+	int _rangeY;
+	char _damage;
+	bool (*_makePacket)(SerializationBuffer* packet, unsigned int id, unsigned char direction, short x, short y);
+};
+
+const st_ATTACK_INFO g_attackInfo[3] =
+{
+	{ dfATTACK1_RANGE_X, dfATTACK1_RANGE_Y, dfATTACK1_DAMAGE, npfAttack1 },
+	{ dfATTACK2_RANGE_X, dfATTACK2_RANGE_Y, dfATTACK2_DAMAGE, npfAttack2 },
+	{ dfATTACK3_RANGE_X, dfATTACK3_RANGE_Y, dfATTACK3_DAMAGE, npfAttack3 },
+};
+
+bool attackProc(st_SESSION* session, SerializationBuffer* packet, const st_ATTACK_INFO& attackInfo)
+{
+	if (packet->getDataSize() != sizeof(st_CS_ATTACK1))
+	{
+		return false;
+	}
+
+	unsigned char direction;
+	short x;
+	short y;
+	*packet >> direction >> x >> y;
+
+	if (direction > dfPACKET_MOVE_DIR_LD)
+	{
+		return false;
+	}
+
+	st_CHARACTER* attacker = findCharacter(session->_dwSessionID);
+	if (attacker == nullptr)
+	{
+		_LOG(dfLOG_LEVEL_ERROR, L"Attack : no character id %u", session->_dwSessionID);
+		return false;
+	}
+
+	checkPosition(attacker, x, y);
+
+	attacker->_dwAction = dfACTION_STAND;
+	attacker->_byDirection = toFacingDirection(direction, attacker->_byDirection);
+
+	// 1. 주변에 공격 동작
+	SerializationBuffer sendPacket;
+	sendPacket.clear();
+	attackInfo._makePacket(&sendPacket, attacker->_dwSessionID, attacker->_byDirection, attacker->_shX, attacker->_shY);
+	sendPacket_Around(session, &sendPacket);
+
+	// 2. 판정 : 서버 좌표 / 서버 방향 기준
+	//    바라보는 쪽으로 _rangeX, 위아래로 _rangeY 안에 있는 캐릭터 전부
+	int minX;
+	int maxX;
+	if (attacker->_byDirection == dfPACKET_MOVE_DIR_LL)
+	{
+		minX = attacker->_shX - attackInfo._rangeX;
+		maxX = attacker->_shX;
+	}
+	else
+	{
+		minX = attacker->_shX;
+		maxX = attacker->_shX + attackInfo._rangeX;
+	}
+	const int minY = attacker->_shY - attackInfo._rangeY;
+	const int maxY = attacker->_shY + attackInfo._rangeY;
+
+	// TODO : 전체 대신 공격자 주변 섹터의 캐릭터만
+	for (auto& pair : g_characterMap)
+	{
+		st_CHARACTER* target = pair.second;
+		if (target == attacker || target->_pSession->_bDisconnect)
+		{
+			continue;
+		}
+
+		// 공격 범위 밖
+		if (target->_shX < minX || target->_shX > maxX || target->_shY < minY || target->_shY > maxY)
+		{
+			continue;
+		}
+
+		if (target->_chHP <= attackInfo._damage)
+		{
+			target->_chHP = 0;
+		}
+		else
+		{
+			target->_chHP -= attackInfo._damage;
+		}
+
+		// 3. 피해자 기준 주변(피해자 포함)에 데미지
+		//    공격자와 피해자의 섹터가 다를 수 있으므로 공격 패킷과 따로 보낸다
+		sendPacket.clear();
+		npfDamage(&sendPacket, attacker->_dwSessionID, target->_dwSessionID, target->_chHP);
+		sendPacket_Around(target->_pSession, &sendPacket, true);
+
+		// 4. 사망 → 끊김 표시. 실제 삭제(주변에 DELETE)는 루프 끝 releaseSessions 에서
+		if (target->_chHP == 0)
+		{
+			_LOG(dfLOG_LEVEL_DEBUG, L"Dead id %u (attacker %u)", target->_dwSessionID, attacker->_dwSessionID);
+			fdisconnect(target->_pSession, dfDISCONNECT_DEAD);
+		}
+	}
+
+	return true;
+}
+
+bool netPacketProc_Attack1(st_SESSION* session, SerializationBuffer* packet)
+{
+	return attackProc(session, packet, g_attackInfo[0]);
+}
+
+bool netPacketProc_Attack2(st_SESSION* session, SerializationBuffer* packet)
+{
+	return attackProc(session, packet, g_attackInfo[1]);
+}
+
+bool netPacketProc_Attack3(st_SESSION* session, SerializationBuffer* packet)
+{
+	return attackProc(session, packet, g_attackInfo[2]);
+}
+
+bool netPacketProc_Echo(st_SESSION* session, SerializationBuffer* packet)
 {
 	if (packet->getDataSize() != sizeof(st_CS_ECHO))
 	{

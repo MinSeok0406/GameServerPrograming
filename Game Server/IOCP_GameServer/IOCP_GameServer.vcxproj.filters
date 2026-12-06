@@ -17,6 +17,12 @@
     <ClCompile Include="CpuUsage.cpp">
       <Filter>CPU_Using</Filter>
     </ClCompile>
+    <ClCompile Include="Monitor.cpp">
+      <Filter>Monitoring</Filter>
+    </ClCompile>
+    <ClCompile Include="NetworkMonitor.cpp">
+      <Filter>Monitoring</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="protocol.h" />
@@ -35,6 +41,12 @@
     <ClInclude Include="CpuUsage.h">
       <Filter>CPU_Using</Filter>
     </ClInclude>
+    <ClInclude Include="Monitor.h">
+      <Filter>Monitoring</Filter>
+    </ClInclude>
+    <ClInclude Include="NetworkMonitor.h">
+      <Filter>Monitoring</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="IOCPCore">
@@ -48,6 +60,9 @@
     </Filter>
     <Filter Include="CPU_Using">
       <UniqueIdentifier>{a13c55e6-38ef-440c-be6c-83eeac8c261e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Monitoring">
+      <UniqueIdentifier>{db262949-cda3-446b-9d45-80ddb7f26a47}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
 </Project>

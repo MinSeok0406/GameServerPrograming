@@ -17,7 +17,8 @@ enum class LogType
     POP = 2,
     ENQUEUE1 = 3,
     ENQUEUE2 = 4,
-    DEQUEUE = 5
+    DEQUEUE = 5,
+    DEQUEUE_HELP = 6
 };
 
 struct StackLog
@@ -122,15 +123,11 @@ void LockFreeQueue<T>::enqueue(T data)
     newNode->data = data;
     newNode->next = nullptr;
 
-    if ((uint64_t)newNode & ~ce_addrMask)
-    {
-        g_crashDump.Crash();
-        return;
-    }
-
     uint64_t tail;
     uint64_t next;
     Node* tnode;
+    int linkCount = 0;
+
     do
     {
         tail = _tail;
@@ -140,10 +137,20 @@ void LockFreeQueue<T>::enqueue(T data)
         {
             if (InterlockedCompareExchangePointer((PVOID* volatile)&tnode->next, newNode, nullptr) == nullptr)
             {
-                writeLog(LogType::ENQUEUE1, &tail, &_tail, &next, &tnode->next);
-                if (InterlockedCompareExchange64((LONG64* volatile)&_tail, (LONG64)newNode, tail) == tail)
+                ++linkCount;
+                writeLog(LogType::ENQUEUE1, (void*)tail, newNode, tnode, (void*)(uint64_t)linkCount);
+
+                if (linkCount >= 2)
                 {
-                    writeLog(LogType::ENQUEUE2, &tail, &_tail, &next, &tnode->next);
+                    InterlockedExchange(&g_stopLog, 1);
+                    g_crashDump.Crash();
+                }
+
+                auto ret = InterlockedCompareExchange64((LONG64* volatile)&_tail, (LONG64)next, (LONG64)tail);
+                writeLog(LogType::ENQUEUE2, (void*)tail, (void*)next, newNode, (void*)ret);
+
+                if (ret == tail)
+                {
                     break;
                 }
             }
@@ -163,22 +170,42 @@ void LockFreeQueue<T>::dequeue(T& data)
     }
 
     uint64_t head;
-    uint64_t next;
+    uint64_t tail;
+    Node* next;
     Node* hnode;
     do
     {
         head = _head;
+        tail = _tail;
         hnode = toNode(head);
-        if (hnode->next == nullptr)
+        next = hnode->next;
+
+        if (head != _head)
         {
-            g_crashDump.Crash();
-            return;
+            continue;
         }
 
-        next = pack(hnode->next, getCnt(head) + 1);
-        if (InterlockedCompareExchange64((LONG64 volatile*)&_head, next, head) == head)
+        if (next == nullptr)
         {
-            data = hnode->next->data;
+            continue;
+        }
+
+        // head가 tail을 앞지르지 않도록 tail부터 밀어주는 코드
+        if (toNode(tail) == hnode)
+        {
+            uint64_t helpTail = pack(next, getCnt(tail) + 1);
+            uint64_t ret = (uint64_t)InterlockedCompareExchange64((LONG64 volatile*)&_tail, (LONG64)helpTail, (LONG64)tail);
+            writeLog(LogType::DEQUEUE_HELP, (void*)tail, (void*)helpTail, hnode, (void*)ret);
+            continue;
+        }
+
+        T value = next->data;
+
+        uint64_t newHead = pack(next, getCnt(head) + 1);
+        if (InterlockedCompareExchange64((LONG64 volatile*)&_head, (LONG64)newHead, (LONG64)head) == (LONG64)head)
+        {
+            writeLog(LogType::DEQUEUE, (void*)head, (void*)newHead, hnode, next);
+            data = value;
             _pool.Free(hnode);
             break;
         }

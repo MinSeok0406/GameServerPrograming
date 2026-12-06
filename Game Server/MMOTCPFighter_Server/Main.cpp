@@ -16,7 +16,7 @@
 #include "Protocol.h"
 #include "GameDefine.h"
 #include "Log.h"
-#include "Monitor.h"
+#include "ServerMonitor.h"
 #include "Network.h"
 #include "Contents.h"
 #include "CrashDump.h"
@@ -41,6 +41,9 @@ int wmain(int argc, WCHAR* argv[])
 
 	// LoadData();							// 설정 / 게임 데이터 로딩 (지금은 GameDefine.h 상수 사용)
 
+	// 컨텐츠 초기화 (접속을 받기 전에)
+	contentsInit();
+
 	if (!netStartUp())						// 네트워크 초기화, 리슨 소켓 생성 및 listen
 	{
 		_LOG(dfLOG_LEVEL_SYSTEM, L"netStartUp failed. Server Stop");
@@ -48,10 +51,12 @@ int wmain(int argc, WCHAR* argv[])
 		timeEndPeriod(1);
 		return 1;
 	}
-	// 서버는 listen 함수를 호출함과 동시에 실질적인 ON 상태 (접속자를 받는 상태) 가 된다.
 
-	contentsInit();
-	monitorInit();
+	// 모니터 스레드 시작 (실패해도 서버는 계속 동작)
+	if (!serverMonitorStart())
+	{
+		_LOG(dfLOG_LEVEL_SYSTEM, L"serverMonitorStart failed. Run without monitor");
+	}
 
 	_LOG(dfLOG_LEVEL_SYSTEM, L"Press U : Control Unlock");
 
@@ -62,9 +67,8 @@ int wmain(int argc, WCHAR* argv[])
 		Update();							// 게임 로직 업데이트 (25fps)
 
 		ServerControl();					// 키보드 입력을 통한 서버 제어
-		Monitor();							// 모니터링 정보 표시 (1초마다)
 
-		++g_monitor._loopCount;
+		++g_serverMonitor._totalLoop;
 	}
 
 	//-----------------------------------------------------------
@@ -74,6 +78,7 @@ int wmain(int argc, WCHAR* argv[])
 	//-----------------------------------------------------------
 	_LOG(dfLOG_LEVEL_SYSTEM, L"Server Shutdown...");
 
+	serverMonitorStop();
 	netCleanUp();
 
 	_LOG(dfLOG_LEVEL_SYSTEM, L"Server Stop");

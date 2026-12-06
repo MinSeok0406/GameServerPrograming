@@ -7,7 +7,7 @@
 
 #define CLIENT 6
 
-constexpr uint64_t MAX_SESSION = 64 * 1024;
+constexpr uint64_t MAX_SESSION = 32 * 1024;
 constexpr uint64_t INDEX_MASK = MAX_SESSION - 1;
 
 class LanServer

@@ -1,5 +1,5 @@
 ﻿#include "LanServer.h"
-#include "CpuUsage.h"
+#include "Monitor.h"
 #include <iostream>
 #include <process.h>
 using namespace std;
@@ -55,7 +55,9 @@ private:
 
 Contents server;
 
-uint32_t WINAPI cpuTimeThread(LPVOID param);
+uint32_t WINAPI monitorThread(LPVOID param);
+
+Monitor monitor;
 
 int wmain()
 {
@@ -64,8 +66,11 @@ int wmain()
     SYSTEM_INFO si;
     GetSystemInfo(&si);
 
+    monitor.monitorInit();
+    monitor.collectQueryData();
+
     HANDLE hThread;
-    hThread = (HANDLE)_beginthreadex(NULL, 0, cpuTimeThread, NULL, 0, NULL);
+    hThread = (HANDLE)_beginthreadex(NULL, 0, monitorThread, NULL, 0, NULL);
 
     if (!server.Start(SERVERPORT, 6, true, si.dwNumberOfProcessors))
     {
@@ -79,20 +84,44 @@ int wmain()
     return 0;
 }
 
-uint32_t cpuTimeThread(LPVOID param)
+uint32_t monitorThread(LPVOID param)
 {
-    CpuUsage cpuTime(GetCurrentProcess());
+    double recvBytes = 0;
+    double sendBytes = 0;
 
     while (1)
     { 
-        cpuTime.updateCpuTime();
-        wprintf(L"Processor:%f / Process:%f \n", cpuTime.processorTotal(), cpuTime.processTotal());
-        wprintf(L"ProcessorKernel:%f / ProcessKernel:%f \n", cpuTime.processorKernel(), cpuTime.processKernel());
-        wprintf(L"ProcessorUser:%f / ProcessUser:%f \n", cpuTime.processorUser(), cpuTime.processUser());
+        Sleep(1000);
+
+        monitor.collectQueryData();
+
+        PDH_FMT_COUNTERVALUE counterVal;
+        monitor.getQueryData(MONITORTYPE::CPUTOTAL, &counterVal);
+        wprintf(L"CPU Total : %f%%\n", counterVal.doubleValue);
+
+        monitor.getQueryData(MONITORTYPE::CPUUSER, &counterVal);
+        wprintf(L"CPU User : %f%%\n", counterVal.doubleValue);
+
+        monitor.getQueryData(MONITORTYPE::PROCESSUSER, &counterVal);
+        wprintf(L"Process User : %f%%\n", counterVal.doubleValue);
+
+        monitor.getQueryData(MONITORTYPE::PROCESSNONPAGED, &counterVal);
+        wprintf(L"Process NonPaged : %f%%\n", counterVal.doubleValue);
+
+        monitor.getQueryData(MONITORTYPE::MEMORYAVAIL, &counterVal);
+        wprintf(L"Memory Avail : %f%%\n", counterVal.doubleValue);
+
+        monitor.getQueryData(MONITORTYPE::MEMORYNONPAGED, &counterVal);
+        wprintf(L"Memory NonPaged : %f%%\n", counterVal.doubleValue);
+
+        monitor.getNetworkMonitor(recvBytes, sendBytes);
+        wprintf(L"recvBytes : %f \t sendBytes : %f\n", recvBytes, sendBytes);
+
         acceptCountTotal += acceptCount;
         wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", acceptCount, acceptCountTotal);
         acceptCount = 0;
-        Sleep(1000);
+
+        wprintf(L"\n\n");
     }
 
     return 0;

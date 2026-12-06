@@ -66,6 +66,15 @@
     <ClCompile Include="MakePacket.cpp">
       <Filter>Server\Network</Filter>
     </ClCompile>
+    <ClCompile Include="NetworkMonitor.cpp">
+      <Filter>Log_Monitor</Filter>
+    </ClCompile>
+    <ClCompile Include="ServerMonitor.cpp">
+      <Filter>Log_Monitor</Filter>
+    </ClCompile>
+    <ClCompile Include="Sector.cpp">
+      <Filter>Server\Contents</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="RingBuffer.h">
@@ -100,6 +109,15 @@
     </ClInclude>
     <ClInclude Include="MakePacket.h">
       <Filter>Server\Network</Filter>
+    </ClInclude>
+    <ClInclude Include="NetworkMonitor.h">
+      <Filter>Log_Monitor</Filter>
+    </ClInclude>
+    <ClInclude Include="ServerMonitor.h">
+      <Filter>Log_Monitor</Filter>
+    </ClInclude>
+    <ClInclude Include="Sector.h">
+      <Filter>Server\Contents</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

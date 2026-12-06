@@ -149,9 +149,12 @@
     <ClInclude Include="MakePacket.h" />
     <ClInclude Include="Monitor.h" />
     <ClInclude Include="NetWork.h" />
+    <ClInclude Include="NetworkMonitor.h" />
     <ClInclude Include="Protocol.h" />
     <ClInclude Include="RingBuffer.h" />
+    <ClInclude Include="Sector.h" />
     <ClInclude Include="SerializationBuffer.h" />
+    <ClInclude Include="ServerMonitor.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Contents.cpp" />
@@ -162,9 +165,12 @@
     <ClCompile Include="MakePacket.cpp" />
     <ClCompile Include="Monitor.cpp" />
     <ClCompile Include="NetWork.cpp" />
+    <ClCompile Include="NetworkMonitor.cpp" />
     <ClCompile Include="RingBuffer.cpp" />
+    <ClCompile Include="Sector.cpp" />
     <ClCompile Include="SerializationBuffer.cpp" />
     <ClCompile Include="Server.cpp" />
+    <ClCompile Include="ServerMonitor.cpp" />
     <ClCompile Include="Test.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

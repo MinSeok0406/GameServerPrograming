@@ -1,110 +1,133 @@
 ﻿#include "Monitor.h"
-#include "Log.h"
-#include "CpuUsage.h"
-#include <Psapi.h>
-#include <cstdio>
-#include <cstring>
+#include "NetworkMonitor.h"
+#include <strsafe.h>
 
-#pragma comment(lib, "Winmm.lib")
-#pragma comment(lib, "Psapi.lib")
-
-st_MONITOR g_monitor;
-CpuUsage g_cpuUsage;
-
-static unsigned int g_startTick;
-static unsigned int g_lastTick;
-
-const WCHAR* disconnectReasonName(int reason)
+Monitor::Monitor()
 {
-	switch (reason)
-	{
-	case dfDISCONNECT_CLOSED:		return L"closed";
-	case dfDISCONNECT_RECV_ERROR:	return L"recvErr";
-	case dfDISCONNECT_SEND_ERROR:	return L"sendErr";
-	case dfDISCONNECT_RECVQ_FULL:	return L"recvQFull";
-	case dfDISCONNECT_SENDQ_FULL:	return L"sendQFull";
-	case dfDISCONNECT_BAD_CODE:		return L"badCode";
-	case dfDISCONNECT_BAD_PACKET:	return L"badPacket";
-	case dfDISCONNECT_TIMEOUT:		return L"timeout";
-	case dfDISCONNECT_DEAD:			return L"dead";
-	case dfDISCONNECT_SHUTDOWN:		return L"shutdown";
-	default:						return L"?";
-	}
+    PdhOpenQuery(NULL, NULL, &_cpuQuery);
+    _networkMonitor = new NetworkMonitor;
 }
 
-void monitorInit()
+Monitor::~Monitor()
 {
-	memset(&g_monitor, 0, sizeof(g_monitor));
-	g_startTick = timeGetTime();
-	g_lastTick = g_startTick;
+    PdhCloseQuery(&_cpuQuery);
+    delete _networkMonitor;
 }
 
-void Monitor()
+// 프로세스 이름 넣기
+bool Monitor::monitorInit()
 {
-	const unsigned int now = timeGetTime();
-	if (now - g_lastTick < 1000)
-	{
-		return;
-	}
-	g_lastTick = now;
+    PdhAddCounter(_cpuQuery, L"\\Processor(_Total)\\% Processor Time", NULL, &_cpuTotal);
+    PdhAddCounter(_cpuQuery, L"\\Processor(_Total)\\% User Time", NULL, &_cpuProcess);
+    PdhAddCounter(_cpuQuery, L"\\Process(MMOTCPFighter_Server)\\Private Bytes", NULL, &_processUserMemory);
+    PdhAddCounter(_cpuQuery, L"\\Process(MMOTCPFighter_Server)\\Pool Nonpaged Bytes", NULL, &_processNonPagedMemory);
+    PdhAddCounter(_cpuQuery, L"\\Memory\\Available Bytes", NULL, &_availableMemory);
+    PdhAddCounter(_cpuQuery, L"\\Memory\\Pool Nonpaged Bytes", NULL, &_nonPagedMemory);
 
-	// 누적 반영
-	g_monitor._totalAccept += g_monitor._acceptCount;
-	for (int i = 0; i < dfDISCONNECT_MAX; ++i)
-	{
-		g_monitor._totalDisconnect[i] += g_monitor._disconnect[i];
-	}
+    // 네트워크 사용량 측정 코드
+    PdhEnumObjectItems(NULL, NULL, L"Network Interface", nullptr, &(_networkMonitor->_dwCounterSize), nullptr,
+        &(_networkMonitor->_dwInterfaceSize), PERF_DETAIL_WIZARD, 0);
 
-	// 서버가 끊은 수 (클라이언트 종료 / 송수신 오류 / 사망 / 서버 종료 제외)
-	unsigned long long serverKick = 0;
-	for (int i = dfDISCONNECT_RECVQ_FULL; i <= dfDISCONNECT_TIMEOUT; ++i)
-	{
-		serverKick += g_monitor._totalDisconnect[i];
-	}
+    _networkMonitor->_szCounters = new wchar_t[_networkMonitor->_dwCounterSize];
+    _networkMonitor->_szInterfaces = new wchar_t[_networkMonitor->_dwInterfaceSize];
 
-	// CPU / 메모리
-	g_cpuUsage.updateCpuTime();
+    if (PdhEnumObjectItems(NULL, NULL, L"Network Interface", _networkMonitor->_szCounters, &(_networkMonitor->_dwCounterSize),
+        _networkMonitor->_szInterfaces, &(_networkMonitor->_dwInterfaceSize), PERF_DETAIL_WIZARD, 0) != ERROR_SUCCESS)
+    {
+        delete[] _networkMonitor->_szCounters;
+        delete[] _networkMonitor->_szInterfaces;
+        return false;
+    }
 
-	PROCESS_MEMORY_COUNTERS_EX memoryCounters;
-	memset(&memoryCounters, 0, sizeof(memoryCounters));
-	GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&memoryCounters, sizeof(memoryCounters));
+    _networkMonitor->_cnt = 0;
+    _networkMonitor->_szCur = _networkMonitor->_szInterfaces;
 
-	const unsigned int upSec = (now - g_startTick) / 1000;
+    for (; *(_networkMonitor->_szCur) != L'\0' && _networkMonitor->_cnt < df_PDH_ETHERNET_MAX;
+        _networkMonitor->_szCur += wcslen(_networkMonitor->_szCur) + 1, _networkMonitor->_cnt++)
+    {
+        int cnt = _networkMonitor->_cnt;
+        _networkMonitor->_ethernetStruct[cnt]._bUse = true;
+        _networkMonitor->_ethernetStruct[cnt]._szName[0] = L'\0';
 
-	wprintf(L"\n=============== TCPFighter Server [%02u:%02u:%02u] ===============\n",
-		upSec / 3600, (upSec / 60) % 60, upSec % 60);
-	wprintf(L" Loop/s     : %-10u  Update/s  : %u  (max delta %u ms)\n",
-		g_monitor._loopCount, g_monitor._frameCount, g_monitor._maxDeltaTime);
-	wprintf(L" Session    : %-10u  Character : %u\n",
-		g_monitor._sessionCount, g_monitor._characterCount);
-	wprintf(L" Accept/s   : %-10u  (total %llu)\n",
-		g_monitor._acceptCount, g_monitor._totalAccept);
-	wprintf(L" RecvPkt/s  : %-10u  SendPkt/s : %-10u  Sync/s : %u\n",
-		g_monitor._recvPacketCount, g_monitor._sendPacketCount, g_monitor._syncCount);
-	wprintf(L" SendQ max  : %u bytes\n", g_monitor._maxSendQUse);
+        wcscpy_s(_networkMonitor->_ethernetStruct[cnt]._szName, _networkMonitor->_szCur);
 
-	wprintf(L" Disconnect/s:");
-	for (int i = 0; i < dfDISCONNECT_MAX; ++i)
-	{
-		wprintf(L" %s %u", disconnectReasonName(i), g_monitor._disconnect[i]);
-	}
-	wprintf(L"\n");
-	wprintf(L" Server kick (total, dead excluded) : %llu\n", serverKick);
+        _networkMonitor->_szQuery[0] = L'\0';
+        StringCbPrintf(_networkMonitor->_szQuery, sizeof(wchar_t) * 1024,
+            L"\\Network Interface(%s)\\Bytes Received/sec", _networkMonitor->_szCur);
+        PdhAddCounter(_cpuQuery, _networkMonitor->_szQuery, NULL, &(_networkMonitor->_ethernetStruct[cnt]._pdh_Counter_Network_RecvBytes));
 
-	wprintf(L" CPU        : process %.1f%% (user %.1f / kernel %.1f)  system %.1f%%\n",
-		g_cpuUsage.processTotal(), g_cpuUsage.processUser(), g_cpuUsage.processKernel(),
-		g_cpuUsage.processorTotal());
-	wprintf(L" Memory     : private %.1f MB\n", memoryCounters.PrivateUsage / (1024.0 * 1024.0));
-	wprintf(L" LogLevel   : %s\n", logLevelName(g_logLevel));
+        _networkMonitor->_szQuery[0] = L'\0';
+        StringCbPrintf(_networkMonitor->_szQuery, sizeof(wchar_t) * 1024,
+            L"\\Network Interface(%s)\\Bytes Sent/sec", _networkMonitor->_szCur);
+        PdhAddCounter(_cpuQuery, _networkMonitor->_szQuery, NULL, &(_networkMonitor->_ethernetStruct[cnt]._pdh_Counter_Network_SendBytes));
+    }
 
-	// 1초 값 초기화 (현재 값 / 누적 값은 유지)
-	g_monitor._loopCount = 0;
-	g_monitor._frameCount = 0;
-	g_monitor._maxDeltaTime = 0;
-	g_monitor._acceptCount = 0;
-	g_monitor._recvPacketCount = 0;
-	g_monitor._sendPacketCount = 0;
-	g_monitor._syncCount = 0;
-	g_monitor._maxSendQUse = 0;
-	memset(g_monitor._disconnect, 0, sizeof(g_monitor._disconnect));
+    return true;
+}
+
+bool Monitor::collectQueryData()
+{
+    PdhCollectQueryData(_cpuQuery);
+
+    return true;
+}
+
+bool Monitor::getQueryData(MONITORTYPE type, PDH_FMT_COUNTERVALUE* counterVal)
+{
+    switch (type)
+    {
+    case MONITORTYPE::CPUTOTAL:
+        PdhGetFormattedCounterValue(_cpuTotal, PDH_FMT_DOUBLE, NULL, counterVal);
+        break;
+    case MONITORTYPE::CPUUSER:
+        PdhGetFormattedCounterValue(_cpuProcess, PDH_FMT_DOUBLE, NULL, counterVal);
+        break;
+    case MONITORTYPE::PROCESSUSER:
+        PdhGetFormattedCounterValue(_processUserMemory, PDH_FMT_DOUBLE, NULL, counterVal);
+        break;
+    case MONITORTYPE::PROCESSNONPAGED:
+        PdhGetFormattedCounterValue(_processNonPagedMemory, PDH_FMT_DOUBLE, NULL, counterVal);
+        break;
+    case MONITORTYPE::MEMORYAVAIL:
+        PdhGetFormattedCounterValue(_availableMemory, PDH_FMT_DOUBLE, NULL, counterVal);
+        break;
+    case MONITORTYPE::MEMORYNONPAGED:
+        PdhGetFormattedCounterValue(_nonPagedMemory, PDH_FMT_DOUBLE, NULL, counterVal);
+        break;
+    }
+
+    return true;
+}
+
+bool Monitor::getNetworkMonitor(double& recvBytes, double& sendBytes)
+{
+    PDH_FMT_COUNTERVALUE counterVal;
+
+    for (auto i = 0; i < df_PDH_ETHERNET_MAX; ++i)
+    {
+        if (_networkMonitor->_ethernetStruct[i]._bUse)
+        {
+            auto status = PdhGetFormattedCounterValue(_networkMonitor->_ethernetStruct[i]._pdh_Counter_Network_RecvBytes,
+                PDH_FMT_DOUBLE, NULL, &counterVal);
+            if (status == 0)
+            {
+                _networkMonitor->_pdh_value_Network_RecvBytes += counterVal.doubleValue;
+            }
+
+            status = PdhGetFormattedCounterValue(_networkMonitor->_ethernetStruct[i]._pdh_Counter_Network_SendBytes,
+                PDH_FMT_DOUBLE, NULL, &counterVal);
+            if (status == 0)
+            {
+                _networkMonitor->_pdh_value_Network_SendBytes += counterVal.doubleValue;
+            }
+        }
+    }
+
+    recvBytes = _networkMonitor->_pdh_value_Network_RecvBytes;
+    sendBytes = _networkMonitor->_pdh_value_Network_SendBytes;
+
+    _networkMonitor->_pdh_value_Network_RecvBytes = 0;
+    _networkMonitor->_pdh_value_Network_SendBytes = 0;
+
+    return true;
 }

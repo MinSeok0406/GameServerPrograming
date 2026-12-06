@@ -4,7 +4,7 @@
         "Source": "c:\\gameprograming\\game server\\mmotcpfighter_server\\monitor.h",
         "ProvidedModule": "",
         "Includes": [
-            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\winsock2.h",
+            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\pdh.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\winapifamily.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\winpackagefamily.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\windows.h",
@@ -162,6 +162,7 @@
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\pshpack8.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\poppack.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\winsock.h",
+            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\inaddr.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\wincrypt.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\bcrypt.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\ncrypt.h",
@@ -234,10 +235,7 @@
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\winsvc.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\mcx.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\imm.h",
-            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\ime_cmodes.h",
-            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\ws2def.h",
-            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\inaddr.h",
-            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\qos.h"
+            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\ime_cmodes.h"
         ],
         "ImportedModules": [],
         "ImportedHeaderUnits": []

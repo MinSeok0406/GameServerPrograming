@@ -7,6 +7,8 @@
 //---------------------------------------------------------------
 // 네트워크부
 //---------------------------------------------------------------
+
+// select 가 한 번 반응했을 때 연속으로 accept 할 최대 수 (루프 독점 방지)
 #define dfACCEPT_LIMIT                  100
 
 struct st_SESSION
@@ -19,6 +21,7 @@ struct st_SESSION
     RingBuffer      _sendQ { SENDBUFSIZE };
     unsigned int    _dwLastRecvTime;
     bool            _bDisconnect;
+    int             _disconnectReason;
 };
 
 bool netStartUp();		// 윈속 초기화, 리슨 소켓 생성 및 listen
