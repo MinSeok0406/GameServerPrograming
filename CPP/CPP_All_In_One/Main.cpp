@@ -4,39 +4,42 @@
 #include <Windows.h>
 #include <chrono>
 #include <string>
+#include <vector>
+#include <functional>
 #include <set>
 using namespace std;
 using ll = long long;
 
 #pragma comment(lib, "Winmm.lib")
 
+using FilterContainer = vector<function<bool(int)>>;
+
+FilterContainer filters;
+
 class Widget
 {
 public:
-    Widget() { cout << "Widget" << "\n"; }
-    ~Widget() { cout << "~Widget" << "\n"; }
 
-    void Test()
-    {
-        a = 5;
-        cout << "Test" << "\n";
-    }
+    void addFilter() const;
 
 private:
-    int a;
+    int divisor;
 };
 
 int wmain()
 {
     timeBeginPeriod(1);
 
-    void* mem = ::operator new(sizeof(Widget));
-    Widget* w = new (mem) Widget;
     
-    w->Test();
-
-    w->~Widget();
-    ::operator delete(w);
 
     return 0;
+}
+
+void Widget::addFilter() const
+{
+    auto divisorCopy = divisor;
+
+    filters.emplace_back(
+        [divisorCopy](int value) { return value % divisorCopy == 0; }
+    );
 }

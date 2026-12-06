@@ -1,7 +1,7 @@
 {
     "Version": "1.2",
     "Data": {
-        "Source": "c:\\gameprograming\\game server\\lockfree_text\\lf_stack.cpp",
+        "Source": "c:\\gameserverprograming\\game server\\lockfree_text\\lf_stack.cpp",
         "ProvidedModule": "",
         "Includes": [],
         "ImportedModules": [],
