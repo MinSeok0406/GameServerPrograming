@@ -24,6 +24,7 @@ enum class LogType
 struct StackLog
 {
     uint32_t threadId;
+    long _size;
     LogType type;
     void* oldTop;
     void* newTop;
@@ -36,7 +37,7 @@ StackLog g_log[ce_logSize];
 int64_t g_logIndex = -1;
 long g_stopLog = 0;
 
-void writeLog(LogType type, void* oldTop, void* newTop, void* oldTopNext, void* newTopNext);
+void writeLog(long size, LogType type, void* oldTop, void* newTop, void* oldTopNext, void* newTopNext);
 
 template<typename T>
 class LockFreeQueue
@@ -138,16 +139,10 @@ void LockFreeQueue<T>::enqueue(T data)
             if (InterlockedCompareExchangePointer((PVOID* volatile)&tnode->next, newNode, nullptr) == nullptr)
             {
                 ++linkCount;
-                writeLog(LogType::ENQUEUE1, (void*)tail, newNode, tnode, (void*)(uint64_t)linkCount);
-
-                if (linkCount >= 2)
-                {
-                    InterlockedExchange(&g_stopLog, 1);
-                    g_crashDump.Crash();
-                }
+                writeLog(_size, LogType::ENQUEUE1, (void*)tail, newNode, tnode, (void*)(uint64_t)linkCount);
 
                 auto ret = InterlockedCompareExchange64((LONG64* volatile)&_tail, (LONG64)next, (LONG64)tail);
-                writeLog(LogType::ENQUEUE2, (void*)tail, (void*)next, newNode, (void*)ret);
+                writeLog(_size, LogType::ENQUEUE2, (void*)tail, (void*)next, newNode, (void*)ret);
 
                 if (ret == tail)
                 {
@@ -195,7 +190,7 @@ void LockFreeQueue<T>::dequeue(T& data)
         {
             uint64_t helpTail = pack(next, getCnt(tail) + 1);
             uint64_t ret = (uint64_t)InterlockedCompareExchange64((LONG64 volatile*)&_tail, (LONG64)helpTail, (LONG64)tail);
-            writeLog(LogType::DEQUEUE_HELP, (void*)tail, (void*)helpTail, hnode, (void*)ret);
+            writeLog(_size, LogType::DEQUEUE_HELP, (void*)tail, (void*)helpTail, hnode, (void*)ret);
             continue;
         }
 
@@ -204,7 +199,7 @@ void LockFreeQueue<T>::dequeue(T& data)
         uint64_t newHead = pack(next, getCnt(head) + 1);
         if (InterlockedCompareExchange64((LONG64 volatile*)&_head, (LONG64)newHead, (LONG64)head) == (LONG64)head)
         {
-            writeLog(LogType::DEQUEUE, (void*)head, (void*)newHead, hnode, next);
+            writeLog(_size, LogType::DEQUEUE, (void*)head, (void*)newHead, hnode, next);
             data = value;
             _pool.Free(hnode);
             break;
@@ -215,7 +210,7 @@ void LockFreeQueue<T>::dequeue(T& data)
     InterlockedAdd(&_size, -1);
 }
 
-void writeLog(LogType type, void* oldTop, void* newTop, void* oldTopNext, void* newTopNext)
+void writeLog(long size, LogType type, void* oldTop, void* newTop, void* oldTopNext, void* newTopNext)
 {
     if (g_stopLog)
     {
@@ -225,6 +220,7 @@ void writeLog(LogType type, void* oldTop, void* newTop, void* oldTopNext, void* 
     int64_t cnt = InterlockedIncrement64(&g_logIndex);
     StackLog& log = g_log[cnt & (ce_logSize - 1)];
     log.threadId = GetCurrentThreadId();
+    log._size = size;
     log.type = type;
     log.oldTop = oldTop;
     log.newTop = newTop;

@@ -20,7 +20,8 @@ class Widget
 {
 public:
 
-    void addFilter() const;
+    void Test() { cout << "Test" << "\n"; }
+    void Test2() { cout << "Test2" << "\n"; }
 
 private:
     int divisor;
@@ -30,16 +31,14 @@ int wmain()
 {
     timeBeginPeriod(1);
 
-    
+    auto pw = std::make_unique<Widget>();
+
+    auto func = [pwr = std::move(pw)]
+        {
+            pwr->Test();
+        };
+
+    func();
 
     return 0;
-}
-
-void Widget::addFilter() const
-{
-    auto divisorCopy = divisor;
-
-    filters.emplace_back(
-        [divisorCopy](int value) { return value % divisorCopy == 0; }
-    );
 }
