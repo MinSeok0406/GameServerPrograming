@@ -94,7 +94,7 @@ bool netStartUp()
 	}
 
 	// 대량 접속 대비 backlog 확대 (SOMAXCONN_HINT 는 200 ~ 65535 로 맞춰짐)
-	int listenRet = listen(g_listenSocket, SOMAXCONN_HINT(65535));
+	int listenRet = listen(g_listenSocket, SOMAXCONN_HINT(65000));
 	if (listenRet == SOCKET_ERROR)
 	{
 		_LOG(dfLOG_LEVEL_SYSTEM, L"listen : %d", WSAGetLastError());

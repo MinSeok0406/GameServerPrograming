@@ -14,6 +14,7 @@ std::unordered_map<unsigned int, st_CHARACTER*> g_characterMap;		// key = 세션
 unsigned int									g_lastUpdateTime;	// 마지막으로 Update 를 실행한 시각
 
 bool updateCharacter(unsigned int deltaTime);
+bool characterSectorUpdatePacket(st_CHARACTER* character);
 bool netPacketProc_MoveStart(st_SESSION* session, SerializationBuffer* packet);
 bool netPacketProc_MoveStop(st_SESSION* session, SerializationBuffer* packet);
 bool netPacketProc_Attack1(st_SESSION* session, SerializationBuffer* packet);
@@ -150,6 +151,101 @@ bool updateCharacter(unsigned int deltaTime)
 		}
 
 		moveCharacter(character, seconds);
+
+		// 섹터가 바뀌었으면 새로 보이는 / 안 보이게 된 캐릭터들과 생성 / 삭제 패킷을 주고받는다
+		if (sector_UpdateCharacter(character))
+		{
+			characterSectorUpdatePacket(character);
+		}
+	}
+
+	return true;
+}
+
+//---------------------------------------------------------------
+// 섹터가 바뀐 캐릭터의 생성 / 삭제 패킷
+//
+// 1. 안 보이게 된 섹터 (removeSector)
+//    - 그 섹터 사람들에게 내 DELETE
+//    - 나에게 그 섹터 사람들의 DELETE
+// 2. 새로 보이는 섹터 (addSector)
+//    - 그 섹터 사람들에게 내 CREATE_OTHER (이동 중이면 MOVE_START 도)
+//    - 나에게 그 섹터 사람들의 CREATE_OTHER (이동 중이면 MOVE_START 도)
+//
+// 한 번에 여러 칸을 건너뛰는 경우(루프가 크게 밀린 델타 이동)에도
+// 이전 / 현재 주변의 차이로 계산하므로 그대로 맞다.
+//---------------------------------------------------------------
+bool characterSectorUpdatePacket(st_CHARACTER* character)
+{
+	st_SECTOR_AROUND removeSector;
+	st_SECTOR_AROUND addSector;
+	getUpdateSectorAround(character, &removeSector, &addSector);
+
+	st_SESSION* session = character->_pSession;
+	SerializationBuffer packet;
+
+	// 1-1. 안 보이게 된 섹터 사람들에게 내 삭제
+	packet.clear();
+	npfDeleteCharacter(&packet, character->_dwSessionID);
+	for (int i = 0; i < removeSector._iCount; ++i)
+	{
+		sendPacket_SectorOne(removeSector._around[i]._iX, removeSector._around[i]._iY, &packet, session);
+	}
+
+	// 1-2. 나에게 그 섹터 사람들의 삭제
+	for (int i = 0; i < removeSector._iCount; ++i)
+	{
+		for (st_CHARACTER* other : g_sector[removeSector._around[i]._iY][removeSector._around[i]._iX])
+		{
+			packet.clear();
+			npfDeleteCharacter(&packet, other->_dwSessionID);
+			sendPacket_Unicast(session, &packet);
+		}
+	}
+
+	// 2-1. 새로 보이는 섹터 사람들에게 내 생성 (+ 이동 중이면 이동)
+	packet.clear();
+	npfCreateOtherCharacter(&packet, character->_dwSessionID, character->_byDirection,
+		character->_shX, character->_shY, character->_chHP);
+	for (int i = 0; i < addSector._iCount; ++i)
+	{
+		sendPacket_SectorOne(addSector._around[i]._iX, addSector._around[i]._iY, &packet, session);
+	}
+
+	if (character->_dwAction != dfACTION_STAND)
+	{
+		packet.clear();
+		npfMoveStart(&packet, character->_dwSessionID, (unsigned char)character->_dwAction,
+			character->_shX, character->_shY);
+		for (int i = 0; i < addSector._iCount; ++i)
+		{
+			sendPacket_SectorOne(addSector._around[i]._iX, addSector._around[i]._iY, &packet, session);
+		}
+	}
+
+	// 2-2. 나에게 그 섹터 사람들의 생성 (+ 이동 중이면 이동)
+	for (int i = 0; i < addSector._iCount; ++i)
+	{
+		for (st_CHARACTER* other : g_sector[addSector._around[i]._iY][addSector._around[i]._iX])
+		{
+			if (other == character)
+			{
+				continue;
+			}
+
+			packet.clear();
+			npfCreateOtherCharacter(&packet, other->_dwSessionID, other->_byDirection,
+				other->_shX, other->_shY, other->_chHP);
+			sendPacket_Unicast(session, &packet);
+
+			if (other->_dwAction != dfACTION_STAND)
+			{
+				packet.clear();
+				npfMoveStart(&packet, other->_dwSessionID, (unsigned char)other->_dwAction,
+					other->_shX, other->_shY);
+				sendPacket_Unicast(session, &packet);
+			}
+		}
 	}
 
 	return true;
@@ -169,16 +265,17 @@ bool createCharacter(st_SESSION* session)
 	character->_dwSessionID = session->_dwSessionID;
 	character->_dwAction = dfACTION_STAND;
 	character->_byDirection = dfPACKET_MOVE_DIR_RR;
-/*	character->_shX = (short)(dfRANGE_MOVE_LEFT + rand() % (dfRANGE_MOVE_RIGHT - dfRANGE_MOVE_LEFT));
-	character->_shY = (short)(dfRANGE_MOVE_TOP + rand() % (dfRANGE_MOVE_BOTTOM - dfRANGE_MOVE_TOP));*/
-	character->_shX = (short)(1500);
-	character->_shY = (short)(1500);
+	character->_shX = (short)(dfRANGE_MOVE_LEFT + rand() % (dfRANGE_MOVE_RIGHT - dfRANGE_MOVE_LEFT));
+	character->_shY = (short)(dfRANGE_MOVE_TOP + rand() % (dfRANGE_MOVE_BOTTOM - dfRANGE_MOVE_TOP));
+	//character->_shX = (short)(1500);
+	//character->_shY = (short)(1500);
 	character->_fX = (float)character->_shX;
 	character->_fY = (float)character->_shY;
 	character->_chHP = dfPLAYER_HP_MAX;
 
 	g_characterMap.insert(std::make_pair(character->_dwSessionID, character));
 	g_serverMonitor._characterCount = (unsigned int)g_characterMap.size();
+	sector_AddCharacter(character);
 
 	SerializationBuffer packet;
 
@@ -195,25 +292,29 @@ bool createCharacter(st_SESSION* session)
 	sendPacket_Around(session, &packet);
 
 	// 3. 나에게 주변 캐릭터들
-	for (auto& pair : g_characterMap)
+	st_SECTOR_AROUND sectorAround;
+	getSectorAround(character->_curSector._iX, character->_curSector._iY, &sectorAround);
+	for (int i = 0; i < sectorAround._iCount; ++i)
 	{
-		st_CHARACTER* other = pair.second;
-		if (other == character)
+		for (auto* other : g_sector[sectorAround._around[i]._iY][sectorAround._around[i]._iX])
 		{
-			continue;
-		}
+			if (other == character)
+			{
+				continue;
+			}
 
-		packet.clear();
-		npfCreateOtherCharacter(&packet, other->_dwSessionID, other->_byDirection,
-			other->_shX, other->_shY, other->_chHP);
-		sendPacket_Unicast(session, &packet);
-
-		if (other->_dwAction != dfACTION_STAND)
-		{
 			packet.clear();
-			npfMoveStart(&packet, other->_dwSessionID, (unsigned char)other->_dwAction,
-				other->_shX, other->_shY);
+			npfCreateOtherCharacter(&packet, other->_dwSessionID, other->_byDirection,
+				other->_shX, other->_shY, other->_chHP);
 			sendPacket_Unicast(session, &packet);
+
+			if (other->_dwAction != dfACTION_STAND)
+			{
+				packet.clear();
+				npfMoveStart(&packet, other->_dwSessionID, (unsigned char)other->_dwAction,
+					other->_shX, other->_shY);
+				sendPacket_Unicast(session, &packet);
+			}
 		}
 	}
 		
@@ -242,6 +343,7 @@ bool deleteCharacter(st_SESSION* session)
 	npfDeleteCharacter(&packet, character->_dwSessionID);
 	sendPacket_Around(session, &packet);
 
+	sector_RemoveCharacter(character);
 	g_characterMap.erase(iter);
 	g_serverMonitor._characterCount = (unsigned int)g_characterMap.size();
 
@@ -262,6 +364,71 @@ st_CHARACTER* findCharacter(unsigned int sessionID)
 	return iter->second;
 }
 
+//---------------------------------------------------------------
+// 섹터 검증 (서버 제어 S 키)
+//
+// 1. 섹터에 들어 있는 캐릭터의 _curSector 가 그 섹터와 같은가
+// 2. 캐릭터의 좌표로 계산한 섹터가 그 섹터와 같은가
+// 3. 섹터의 캐릭터가 맵에도 있는가
+// 4. 섹터 인원 합 == 캐릭터 수 (위 조건과 합쳐서 → 모든 캐릭터가 정확히 한 번씩)
+//---------------------------------------------------------------
+bool checkSectors()
+{
+	unsigned long long inSector = 0;
+	unsigned long long maxInSector = 0;
+	int error = 0;
+
+	for (int y = 0; y < dfSECTOR_MAX_Y; ++y)
+	{
+		for (int x = 0; x < dfSECTOR_MAX_X; ++x)
+		{
+			const std::list<st_CHARACTER*>& sector = g_sector[y][x];
+			inSector += sector.size();
+			if (sector.size() > maxInSector)
+			{
+				maxInSector = sector.size();
+			}
+
+			for (st_CHARACTER* character : sector)
+			{
+				const st_SECTOR_POS sectorPos = getSectorPos(character->_shX, character->_shY);
+				if (character->_curSector._iX != x || character->_curSector._iY != y ||
+					sectorPos._iX != x || sectorPos._iY != y || findCharacter(character->_dwSessionID) != character)
+				{
+					++error;
+					_LOG(dfLOG_LEVEL_SYSTEM, L"Sector error : id %u in sector (%d, %d), cur (%d, %d), pos (%d, %d)",
+						character->_dwSessionID, x, y, character->_curSector._iX, character->_curSector._iY,
+						character->_shX, character->_shY);
+				}
+			}
+		}
+	}
+
+	if (inSector != g_characterMap.size())
+	{
+		++error;
+	}
+
+	_LOG(dfLOG_LEVEL_SYSTEM, L"Sector check %s : characters %llu, in sectors %llu, max per sector %llu, errors %d",
+		error == 0 ? L"OK" : L"FAIL", (unsigned long long)g_characterMap.size(), inSector, maxInSector, error);
+
+	return true;
+}
+
+bool sendPacket_SectorOne(int sectorX, int sectorY, SerializationBuffer* packet, st_SESSION* exceptSession)
+{
+	for (st_CHARACTER* character : g_sector[sectorY][sectorX])
+	{
+		if (character->_pSession == exceptSession)
+		{
+			continue;
+		}
+		sendPacket_Unicast(character->_pSession, packet);
+	}
+
+	return true;
+}
+
 bool sendPacket_Broadcast(st_SESSION* session, SerializationBuffer* packet)
 {
 	for (auto& pair : g_characterMap)
@@ -279,12 +446,25 @@ bool sendPacket_Broadcast(st_SESSION* session, SerializationBuffer* packet)
 
 bool sendPacket_Around(st_SESSION* session, SerializationBuffer* packet, bool sendMe)
 {
-	if (sendMe)
+	st_CHARACTER* character = findCharacter(session->_dwSessionID);
+	if (character == nullptr)
 	{
-		sendPacket_Unicast(session, packet);
+		if (sendMe)
+		{
+			sendPacket_Unicast(session, packet);
+		}
+		return true;
 	}
 
-	sendPacket_Broadcast(session, packet);
+	// 본인도 자기 섹터에 들어 있으므로, sendMe 면 제외 없이 보내면 본인도 받는다
+	st_SESSION* exceptSession = sendMe ? nullptr : session;
+
+	st_SECTOR_AROUND sectorAround;
+	getSectorAround(character->_curSector._iX, character->_curSector._iY, &sectorAround);
+	for (int i = 0; i < sectorAround._iCount; ++i)
+	{
+		sendPacket_SectorOne(sectorAround._around[i]._iX, sectorAround._around[i]._iY, packet, exceptSession);
+	}
 
 	return true;
 }
@@ -393,7 +573,10 @@ bool netPacketProc_MoveStart(st_SESSION* session, SerializationBuffer* packet)
 	character->_byDirection = toFacingDirection(direction, character->_byDirection);
 
 	// TODO : 섹터 갱신
-
+	if (sector_UpdateCharacter(character))
+	{
+		characterSectorUpdatePacket(character);
+	}
 	
 	SerializationBuffer sendPacket;
 	sendPacket.clear();
@@ -433,6 +616,10 @@ bool netPacketProc_MoveStop(st_SESSION* session, SerializationBuffer* packet)
 	character->_byDirection = toFacingDirection(direction, character->_byDirection);
 
 	// TODO : 섹터 갱신
+	if (sector_UpdateCharacter(character))
+	{
+		characterSectorUpdatePacket(character);
+	}
 
 	SerializationBuffer sendPacket;
 	sendPacket.clear();
@@ -485,6 +672,11 @@ bool attackProc(st_SESSION* session, SerializationBuffer* packet, const st_ATTAC
 
 	attacker->_dwAction = dfACTION_STAND;
 	attacker->_byDirection = toFacingDirection(direction, attacker->_byDirection);
+
+	if (sector_UpdateCharacter(attacker))
+	{
+		characterSectorUpdatePacket(attacker);
+	}
 
 	// 1. 주변에 공격 동작
 	SerializationBuffer sendPacket;

@@ -27,4 +27,7 @@
       <Filter>ObjectFreeList</Filter>
     </ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <Natvis Include="nat.natvis" />
+  </ItemGroup>
 </Project>

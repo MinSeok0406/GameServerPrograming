@@ -152,6 +152,9 @@
     <ClInclude Include="CrashDump.h" />
     <ClInclude Include="ObjectFreeList.h" />
   </ItemGroup>
+  <ItemGroup>
+    <Natvis Include="nat.natvis" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

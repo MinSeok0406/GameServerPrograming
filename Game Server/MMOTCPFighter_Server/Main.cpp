@@ -113,6 +113,7 @@ static void ServerControl()
 		wprintf(L"Control Mode : Press Q - Quit\n");
 		wprintf(L"Control Mode : Press L - Key Lock\n");
 		wprintf(L"Control Mode : Press 1 / 2 / 3 - LogLevel DEBUG / ERROR / SYSTEM\n");
+		wprintf(L"Control Mode : Press S - Sector Check\n");
 		return;
 	}
 
@@ -148,6 +149,12 @@ static void ServerControl()
 	case L'3':
 		g_logLevel = dfLOG_LEVEL_SYSTEM;
 		wprintf(L"LogLevel : SYSTEM\n");
+		break;
+
+	// 섹터 검증 (메인 스레드에서 실행되므로 섹터를 바꾸는 코드와 겹치지 않음)
+	case L's':
+	case L'S':
+		checkSectors();
 		break;
 	}
 }

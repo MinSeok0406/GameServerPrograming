@@ -191,6 +191,7 @@ void LockFreeQueue<T>::dequeue(T& data)
             uint64_t helpTail = pack(next, getCnt(tail) + 1);
             uint64_t ret = (uint64_t)InterlockedCompareExchange64((LONG64 volatile*)&_tail, (LONG64)helpTail, (LONG64)tail);
             writeLog(_size, LogType::DEQUEUE_HELP, (void*)tail, (void*)helpTail, hnode, (void*)ret);
+            g_crashDump.Crash();
             continue;
         }
 
@@ -236,12 +237,12 @@ uint32_t __stdcall threadProc(LPVOID param)
 
     while (true)
     {
-        for (auto i = 0; i < CLIENT; ++i)
+        for (auto i = 0; i < 10; ++i)
         {
             g_queue.enqueue(data);
         }
 
-        for (auto i = 0; i < CLIENT; ++i)
+        for (auto i = 0; i < 10; ++i)
         {
             g_queue.dequeue(data);
         }

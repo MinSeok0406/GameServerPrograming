@@ -1,0 +1,6 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="StackLog">
+    <DisplayString>tid={threadId} size={_size} type={type} oldTop={oldTop} newTop={newTop} oldTopNext={oldTopNext} newTopNext={newTopNext}</DisplayString>
+  </Type>
+</AutoVisualizer>

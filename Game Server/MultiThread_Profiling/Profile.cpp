@@ -1,145 +1,180 @@
 ﻿#define _CRT_SECURE_NO_WARNINGS
 #include "Profile.h"
 #include <cstdio>
+#include <cwchar>
+#include <climits>
 
-LARGE_INTEGER freq;
-PROFILE_SAMPLE g_profile[INDEX];
+static PROFILE_SAMPLE g_profile[PROFILE_MAX_SAMPLE];
+
+LARGE_INTEGER InitFrequency()
+{
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    return freq;
+}
+
+static const LARGE_INTEGER g_freq = InitFrequency();
+
+static double TickToMicro(__int64 tick)
+{
+    return (double)tick * 1000000.0 / (double)g_freq.QuadPart;
+}
+
+static void ClearStat(PROFILE_SAMPLE* s)
+{
+    s->iTotalTime = 0;
+    s->iCall = 0;
+    s->iMin[0] = s->iMin[1] = LLONG_MAX;		// [수정 5] 어떤 측정값보다도 큰 값
+    s->iMax[0] = s->iMax[1] = 0;				//          어떤 측정값보다도 작은 값
+}
+
+static PROFILE_SAMPLE* FindSample(const WCHAR* szName)
+{
+    for (int i = 0; i < PROFILE_MAX_SAMPLE; ++i)
+    {
+        PROFILE_SAMPLE* s = &g_profile[i];
+        if (!s->bUse)
+            return nullptr;
+
+        if (wcscmp(s->szName, szName) == 0)
+            return s;
+    }
+    return nullptr;
+}
+
+static PROFILE_SAMPLE* AddSample(const WCHAR* szName)
+{
+    // [수정 2] 이름이 버퍼보다 길면 조용히 넘치게 두지 않는다.
+    if (wcslen(szName) >= PROFILE_NAME_LEN)
+        __debugbreak();
+
+    for (int i = 0; i < PROFILE_MAX_SAMPLE; ++i)
+    {
+        PROFILE_SAMPLE* s = &g_profile[i];
+        if (!s->bUse)
+        {
+            s->bUse = true;
+            wcscpy_s(s->szName, PROFILE_NAME_LEN, szName);
+            s->lStartTime.QuadPart = 0;
+            ClearStat(s);
+            return s;
+        }
+    }
+
+    // [수정 1] 슬롯이 꽉 찼을 때 g_profile[-1]에 쓰던 문제.
+    __debugbreak();
+    return nullptr;
+}
 
 // 하나의 함수 Profiling 시작.
 void ProfileBegin(const WCHAR* szName)
 {
-    int cnt = -1;
-    for (auto i = 0; i < INDEX; ++i)
+    PROFILE_SAMPLE* s = FindSample(szName);
+    if (s == nullptr)
     {
-        // 문자열이 같은 경우
-        if (!wcscmp(g_profile[i].szName, szName))
-        {
-            g_profile[i].iCall++;
-            QueryPerformanceCounter(&g_profile[i].lStartTime);
-            return;
-        }
+        s = AddSample(szName);
     }
 
-    for (auto i = 0; i < INDEX; ++i)
+    if (s->lStartTime.QuadPart != 0)
     {
-        if (g_profile[i].lFlag == false)
-        {
-            cnt = i;
-            break;
-        }
+        __debugbreak();
     }
-    
-    g_profile[cnt].lFlag = true;
-    wcscpy(g_profile[cnt].szName, szName);
-    QueryPerformanceCounter(&g_profile[cnt].lStartTime);
-    g_profile[cnt].iCall = 1;
-    
-    for (auto i = 0; i < 2; ++i)
-    {
-        g_profile[cnt].iMax[i] = (__int64)-1e9;
-        g_profile[cnt].iMin[i] = (__int64)1e9;
-    }
+
+    QueryPerformanceCounter(&s->lStartTime);
 }
 
 // 하나의 함수 Profiling 끝 함수.
 void ProfileEnd(const WCHAR* szName)
 {
-    QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER end;
+    QueryPerformanceCounter(&end);
 
-    for (auto i = 0; i < INDEX; ++i)
+    PROFILE_SAMPLE* s = FindSample(szName);
+
+    if (s == nullptr || s->lStartTime.QuadPart == 0)
     {
-        // 문자열이 같은 경우
-        if (!wcscmp(g_profile[i].szName, szName))
-        {
-            LARGE_INTEGER end;
-            QueryPerformanceCounter(&end);
-            auto t = (end.QuadPart - g_profile[i].lStartTime.QuadPart) * MICROSECOND / freq.QuadPart;
-            g_profile[i].iTotalTime += t;
+        __debugbreak();
+    }
 
-            for (auto j = 0; j < 2; ++j)
-            {
-                if (g_profile[i].iTotalTime > g_profile[i].iMax[j])
-                {
-                    g_profile[i].iMax[j] = g_profile[i].iTotalTime;
-                }
+    __int64 t = end.QuadPart - s->lStartTime.QuadPart;
+    s->lStartTime.QuadPart = 0;
 
-                if (g_profile[i].iTotalTime < g_profile[i].iMin[j])
-                {
-                    g_profile[i].iMin[j] = g_profile[i].iTotalTime;
-                }
-            }
+    s->iTotalTime = t;
+    s->iCall++;
 
-            return;
-        }
+    if (t < s->iMin[0])
+    {
+        s->iMin[1] = s->iMin[0];
+        s->iMin[0] = t;
+    }
+    else if (t < s->iMin[1])
+    {
+        s->iMin[1] = t;
+    }
+
+    if (t > s->iMax[0])
+    { 
+        s->iMax[1] = s->iMax[0];
+        s->iMax[0] = t;
+    }
+    else if (t > s->iMax[1])
+    { 
+        s->iMax[1] = t;
     }
 }
 
 // Profiling 된 데이터를 Text 파일로 출력한다.
 void ProfileDataOutText(const WCHAR* szFileName)
 {
-    FILE* fp;
+    FILE* fp = nullptr;
     _wfopen_s(&fp, szFileName, L"wb");
     if (fp == nullptr)
-    {
         return;
-    }
 
-    fwprintf(fp, L"--------------------------------------------------------------------\n\n");
-    fwprintf(fp, L"\t Name| \t Average| \t Min| \t Max| \t Call|\n");
-    fwprintf(fp, L"--------------------------------------------------------------------\n");
+    // [수정 12] 바이너리 모드 + WCHAR 출력 = BOM 없는 UTF-16LE. BOM과 \r\n을 직접 넣는다.
+    fputwc(0xFEFF, fp);
 
-    for (auto i = 0; i < INDEX; ++i)
+    fwprintf(fp, L"-----------------------------------------------------------------------------\r\n");
+    fwprintf(fp, L"%-20ls| %14ls| %14ls| %14ls| %10ls|\r\n", L"Name", L"Average", L"Min", L"Max", L"Call");
+    fwprintf(fp, L"-----------------------------------------------------------------------------\r\n");
+
+    for (int i = 0; i < PROFILE_MAX_SAMPLE; ++i)
     {
-        if (g_profile[i].lFlag == false)
-        {
+        const PROFILE_SAMPLE* s = &g_profile[i];
+        if (!s->bUse)
             break;
+        if (s->iCall == 0)				// 리셋 직후 등 완료된 호출이 없는 샘플
+            continue;
+
+        // [수정 11] 호출이 충분하면 최소 2개, 최대 2개를 빼고 평균을 낸다.
+        __int64 total = s->iTotalTime;
+        __int64 call = s->iCall;
+        if (call > 4)
+        {
+            total -= s->iMin[0] + s->iMin[1] + s->iMax[0] + s->iMax[1];
+            call -= 4;
         }
 
-        fwprintf(fp, L"\t %s| \t %.4lf㎲| \t %.4lf㎲| \t %.4lf㎲| \t %lld|\n",
-            g_profile[i].szName,
-            ((double)g_profile[i].iTotalTime / g_profile[i].iCall) / MICROSECOND, 
-            (double)g_profile[i].iMin[0] / MICROSECOND,
-            (double)g_profile[i].iMax[0] / MICROSECOND, g_profile[i].iCall);
+        // [수정 13] 이미 ㎲로 변환한 값을 다시 1,000,000으로 나누던 문제
+        fwprintf(fp, L"%-20ls| %12.4lf㎲| %12.4lf㎲| %12.4lf㎲| %10lld|\r\n",
+            s->szName,
+            TickToMicro(total) / (double)call,
+            TickToMicro(s->iMin[0]),
+            TickToMicro(s->iMax[0]),
+            s->iCall);
     }
 
-    fwprintf(fp, L"--------------------------------------------------------------------\n");
-    fwprintf(fp, L"--------------------------------------------------------------------\n\n");
-
+    fwprintf(fp, L"-----------------------------------------------------------------------------\r\n");
     fclose(fp);
 }
 
 // 프로파일링 된 데이터를 모두 초기화 한다.
 void ProfileReset(void)
 {
-
-}
-
-__int64 FileTimeToQuadWord(PFILETIME pft)
-{
-    return (Int64ShllMod32(pft->dwHighDateTime, 32) | pft->dwLowDateTime);
-}
-
-// 쓰레드 별 커널 및 유저 시간 합
-void performLongOperation()
-{
-    FILETIME ftKernelTimeStart;
-    FILETIME ftKernelTimeEnd;
-    FILETIME ftUserTimeStart;
-    FILETIME ftUserTimeEnd;
-    FILETIME ftDummy;
-
-    __int64 qwKernelTimeElapsed;
-    __int64 qwUserTimeElapsed;
-    __int64 qwTotalTimeElapsed;
-
-    GetThreadTimes(GetCurrentThread(), &ftDummy, &ftDummy, &ftKernelTimeStart, &ftUserTimeStart);
-
-    Sleep(600);
-
-    GetThreadTimes(GetCurrentThread(), &ftDummy, &ftDummy, &ftKernelTimeEnd, &ftUserTimeEnd);
-
-    qwKernelTimeElapsed = FileTimeToQuadWord(&ftKernelTimeEnd) - FileTimeToQuadWord(&ftKernelTimeStart);
-    qwUserTimeElapsed = FileTimeToQuadWord(&ftUserTimeEnd) - FileTimeToQuadWord(&ftUserTimeStart);
-
-    qwTotalTimeElapsed = qwKernelTimeElapsed + qwUserTimeElapsed;
+    for (int i = 0; i < PROFILE_MAX_SAMPLE; ++i)
+    {
+        if (!g_profile[i].bUse)
+            break;
+        ClearStat(&g_profile[i]);
+    }
 }
