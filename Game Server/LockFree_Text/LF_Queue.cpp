@@ -7,7 +7,7 @@ using namespace std;
 
 #pragma comment(lib, "winmm.lib")
 
-#define CLIENT 10
+#define CLIENT 2
 
 CrashDump g_crashDump;
 
@@ -148,6 +148,8 @@ void LockFreeQueue<T>::enqueue(T data)
                 {
                     break;
                 }
+
+                g_crashDump.Crash();
             }
         }
 
@@ -186,14 +188,14 @@ void LockFreeQueue<T>::dequeue(T& data)
         }
 
         // head가 tail을 앞지르지 않도록 tail부터 밀어주는 코드
-        if (toNode(tail) == hnode)
+        /*if (toNode(tail) == hnode)
         {
             uint64_t helpTail = pack(next, getCnt(tail) + 1);
             uint64_t ret = (uint64_t)InterlockedCompareExchange64((LONG64 volatile*)&_tail, (LONG64)helpTail, (LONG64)tail);
             writeLog(_size, LogType::DEQUEUE_HELP, (void*)tail, (void*)helpTail, hnode, (void*)ret);
             g_crashDump.Crash();
             continue;
-        }
+        }*/
 
         T value = next->data;
 
@@ -237,12 +239,12 @@ uint32_t __stdcall threadProc(LPVOID param)
 
     while (true)
     {
-        for (auto i = 0; i < 10; ++i)
+        for (auto i = 0; i < 1; ++i)
         {
             g_queue.enqueue(data);
         }
 
-        for (auto i = 0; i < 10; ++i)
+        for (auto i = 0; i < 1; ++i)
         {
             g_queue.dequeue(data);
         }

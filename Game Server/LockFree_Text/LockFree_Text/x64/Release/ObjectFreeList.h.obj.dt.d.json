@@ -1,7 +1,7 @@
 {
     "Version": "1.2",
     "Data": {
-        "Source": "c:\\gameprograming\\game server\\lockfree_text\\objectfreelist.h",
+        "Source": "c:\\gameserverprograming\\game server\\lockfree_text\\objectfreelist.h",
         "ProvidedModule": "",
         "Includes": [
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\windows.h",
@@ -258,7 +258,7 @@
             "c:\\program files\\microsoft visual studio\\18\\community\\vc\\tools\\msvc\\14.51.36231\\include\\vcruntime_exception.h",
             "c:\\program files\\microsoft visual studio\\18\\community\\vc\\tools\\msvc\\14.51.36231\\include\\eh.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\ucrt\\corecrt_terminate.h",
-            "c:\\gameprograming\\game server\\lockfree_text\\crashdump.h"
+            "c:\\gameserverprograming\\game server\\lockfree_text\\crashdump.h"
         ],
         "ImportedModules": [],
         "ImportedHeaderUnits": []

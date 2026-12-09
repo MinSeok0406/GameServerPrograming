@@ -125,7 +125,7 @@
 //        oldTop = _top;
 //        newNode->next = toNode(oldTop);
 //        newTop = pack(newNode, getCnt(oldTop) + 1);
-//        if (InterlockedCompareExchange64((LONG64 volatile*)&_top, (LONG64)newNode, oldTop) == oldTop)
+//        if (InterlockedCompareExchange64((LONG64 volatile*)&_top, (LONG64)newTop, (LONG64)oldTop) == (LONG64)oldTop)
 //        {
 //            //writeLogAfter(LogType::PUSH, &oldTop, &_top, &newTop);
 //            break;
@@ -150,7 +150,7 @@
 //        }
 //
 //        newTop = pack(top->next, getCnt(oldTop) + 1);
-//        if (InterlockedCompareExchange64((LONG64 volatile*)&_top, newTop, oldTop) == oldTop)
+//        if (InterlockedCompareExchange64((LONG64 volatile*)&_top, (LONG64)newTop, (LONG64)oldTop) == (LONG64)oldTop)
 //        {
 //            //writeLogAfter(LogType::POP, &oldTop, &_top, &newTop);
 //
