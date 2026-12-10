@@ -2,6 +2,7 @@
 #include "Contents.h"
 #include "Log.h"
 #include "ServerMonitor.h"
+#include "Profile.h"
 #include <unordered_map>
 #include <vector>
 #include <cstring>
@@ -202,7 +203,9 @@ bool netIOProcess()
 	}
 	g_acceptList.clear();
 
+	PRO_BEGIN(L"Release");
 	releaseSessions();
+	PRO_END(L"Release");
 
 	g_serverMonitor._sessionCount = (unsigned int)g_sessionMap.size();
 
@@ -257,8 +260,10 @@ bool selectSocket(st_SESSION** sessionTable, int sessionCount, fd_set* rset, fd_
 	timeval t;
 	t.tv_sec = 0;
 	t.tv_usec = 0;
-
+	
+	PRO_BEGIN(L"select");
 	int selectRet = select(0, rset, wset, nullptr, &t);
+	PRO_END(L"select");
 	if (selectRet == SOCKET_ERROR)
 	{
 		_LOG(dfLOG_LEVEL_ERROR, L"select : %d", WSAGetLastError());
@@ -274,7 +279,9 @@ bool selectSocket(st_SESSION** sessionTable, int sessionCount, fd_set* rset, fd_
 			if (FD_ISSET(g_listenSocket, rset))
 			{
 				--selectRet;
+				PRO_BEGIN(L"Accept");
 				netProc_Accept();
+				PRO_END(L"Accept");
 			}
 			continue;
 		}
@@ -282,13 +289,17 @@ bool selectSocket(st_SESSION** sessionTable, int sessionCount, fd_set* rset, fd_
 		if (FD_ISSET(session->_socket, rset))
 		{
 			--selectRet;
+			PRO_BEGIN(L"Recv");
 			netProc_Recv(session);
+			PRO_END(L"Recv");
 		}
 
 		if (FD_ISSET(session->_socket, wset))
 		{
 			--selectRet;
+			PRO_BEGIN(L"Send");
 			netProc_Send(session);
+			PRO_END(L"Send");
 		}
 	}
 
@@ -381,7 +392,11 @@ bool netProc_Recv(st_SESSION* session)
 		packet.moveReadPos(header._bySize);
 		++g_serverMonitor._totalRecvPacket;
 
-		if (!packetProc(session, header._byType, &packet))
+		PRO_BEGIN(L"PacketProc");
+		const bool procRet = packetProc(session, header._byType, &packet);
+		PRO_END(L"PacketProc");
+
+		if (!procRet)
 		{
 			_LOG(dfLOG_LEVEL_DEBUG, L"bad packet type %d size %d [%s:%d] id %u", header._byType, header._bySize,
 				session->_ip, session->_port, session->_dwSessionID);

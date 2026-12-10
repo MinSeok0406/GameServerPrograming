@@ -19,6 +19,7 @@
 #include "ServerMonitor.h"
 #include "Network.h"
 #include "Contents.h"
+#include "Profile.h"
 #include "CrashDump.h"
 
 #pragma comment(lib, "Winmm.lib")
@@ -30,6 +31,7 @@ CrashDump g_crashDump;
 bool g_shutdown = false;
 
 static void ServerControl();
+static void saveProfile();
 
 int wmain(int argc, WCHAR* argv[])
 {
@@ -62,11 +64,17 @@ int wmain(int argc, WCHAR* argv[])
 
 	while (!g_shutdown)
 	{
+		PRO_BEGIN(L"Loop");
+
+		PRO_BEGIN(L"NetIO");
 		netIOProcess();						// 네트워크 송수신 처리
+		PRO_END(L"NetIO");
 
 		Update();							// 게임 로직 업데이트 (25fps)
 
 		ServerControl();					// 키보드 입력을 통한 서버 제어
+
+		PRO_END(L"Loop");
 
 		++g_serverMonitor._totalLoop;
 	}
@@ -114,6 +122,7 @@ static void ServerControl()
 		wprintf(L"Control Mode : Press L - Key Lock\n");
 		wprintf(L"Control Mode : Press 1 / 2 / 3 - LogLevel DEBUG / ERROR / SYSTEM\n");
 		wprintf(L"Control Mode : Press S - Sector Check\n");
+		wprintf(L"Control Mode : Press P - Profile Save / R - Profile Reset\n");
 		return;
 	}
 
@@ -156,5 +165,41 @@ static void ServerControl()
 	case L'S':
 		checkSectors();
 		break;
+
+		// 프로파일 (측정도 저장도 메인 스레드라 값이 바뀌는 도중에 읽는 일이 없음)
+	case L'p':
+	case L'P':
+		saveProfile();
+		break;
+	case L'r':
+	case L'R':
+		ProfileReset();
+		_LOG(dfLOG_LEVEL_SYSTEM, L"Profile Reset");
+		break;
 	}
+}
+
+//---------------------------------------------------------------
+// 프로파일 저장 : Profile_YYYYMMDD_HHMMSS.txt
+//---------------------------------------------------------------
+static void saveProfile()
+{
+	SYSTEMTIME st;
+	GetLocalTime(&st);
+
+	wchar_t szFileName[64];
+	swprintf_s(szFileName, _countof(szFileName), L"Profile_%04d%02d%02d_%02d%02d%02d.txt",
+		st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+
+	LARGE_INTEGER freq;
+	LARGE_INTEGER start;
+	LARGE_INTEGER end;
+	QueryPerformanceFrequency(&freq);
+	QueryPerformanceCounter(&start);
+
+	ProfileDataOutText(szFileName);
+
+	QueryPerformanceCounter(&end);
+	_LOG(dfLOG_LEVEL_SYSTEM, L"Profile Save : %s (%.2lf ms)",
+		szFileName, (double)(end.QuadPart - start.QuadPart) * 1000.0 / freq.QuadPart);
 }

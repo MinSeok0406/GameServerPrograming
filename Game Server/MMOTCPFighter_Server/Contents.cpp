@@ -4,6 +4,7 @@
 #include "GameDefine.h"
 #include "Log.h"
 #include "ServerMonitor.h"
+#include "Profile.h"
 #include <unordered_map>
 #include <cstdlib>
 #include <ctime>
@@ -62,7 +63,9 @@ bool Update()
 	updateMonitorMax(&g_serverMonitor._maxDeltaTime, (long)deltaTime);
 	++g_serverMonitor._totalFrame;
 
+	PRO_BEGIN(L"UpdateCharacter");
 	updateCharacter(deltaTime);
+	PRO_END(L"UpdateCharacter");
 
 	return true;
 }
@@ -177,6 +180,8 @@ bool updateCharacter(unsigned int deltaTime)
 //---------------------------------------------------------------
 bool characterSectorUpdatePacket(st_CHARACTER* character)
 {
+	PRO_BEGIN(L"SectorUpdate");
+
 	st_SECTOR_AROUND removeSector;
 	st_SECTOR_AROUND addSector;
 	getUpdateSectorAround(character, &removeSector, &addSector);
@@ -248,6 +253,7 @@ bool characterSectorUpdatePacket(st_CHARACTER* character)
 		}
 	}
 
+	PRO_END(L"SectorUpdate");
 	return true;
 }
 
@@ -260,6 +266,8 @@ bool characterSectorUpdatePacket(st_CHARACTER* character)
 //---------------------------------------------------------------
 bool createCharacter(st_SESSION* session)
 {
+	PRO_BEGIN(L"CreateCharacter");
+
 	st_CHARACTER* character = new st_CHARACTER;
 	character->_pSession = session;
 	character->_dwSessionID = session->_dwSessionID;
@@ -320,6 +328,8 @@ bool createCharacter(st_SESSION* session)
 		
 	_LOG(dfLOG_LEVEL_DEBUG, L"Create character id %u (%d, %d)", character->_dwSessionID, character->_shX, character->_shY);
 
+	PRO_END(L"CreateCharacter");
+
 	return true;
 }
 
@@ -327,7 +337,7 @@ bool createCharacter(st_SESSION* session)
 // 캐릭터 삭제 (세션 삭제 직전, 네트워크부의 releaseSessions 에서 호출)
 //
 // 주변에 DELETE 를 먼저 보내고 맵에서 지운다.
-// (6단계에서 주변을 찾을 때 캐릭터의 섹터 정보가 필요하므로 순서 유지)
+// (주변을 찾을 때 캐릭터의 섹터 정보가 필요하므로 순서 유지)
 //---------------------------------------------------------------
 bool deleteCharacter(st_SESSION* session)
 {
@@ -337,6 +347,8 @@ bool deleteCharacter(st_SESSION* session)
 		return false;
 	}
 	st_CHARACTER* character = iter->second;
+
+	PRO_BEGIN(L"DeleteCharacter");
 
 	SerializationBuffer packet;
 	packet.clear();
@@ -349,6 +361,8 @@ bool deleteCharacter(st_SESSION* session)
 
 	_LOG(dfLOG_LEVEL_DEBUG, L"Delete character id %u", character->_dwSessionID);
 	delete character;
+
+	PRO_END(L"DeleteCharacter");
 
 	return true;
 }
@@ -629,6 +643,20 @@ bool netPacketProc_MoveStop(st_SESSION* session, SerializationBuffer* packet)
 	return true;
 }
 
+int clampCoord(int value, int minValue, int maxValue)
+{
+	if (value < minValue)
+	{
+		return minValue;
+	}
+	if (value > maxValue)
+	{
+		return maxValue;
+	}
+
+	return value;
+}
+
 struct st_ATTACK_INFO
 {
 	int _rangeX;
@@ -701,41 +729,53 @@ bool attackProc(st_SESSION* session, SerializationBuffer* packet, const st_ATTAC
 	const int minY = attacker->_shY - attackInfo._rangeY;
 	const int maxY = attacker->_shY + attackInfo._rangeY;
 
-	// TODO : 전체 대신 공격자 주변 섹터의 캐릭터만
-	for (auto& pair : g_characterMap)
+	const st_SECTOR_POS minSector = getSectorPos(
+		(short)clampCoord(minX, dfRANGE_MOVE_LEFT, dfRANGE_MOVE_RIGHT - 1),
+		(short)clampCoord(minY, dfRANGE_MOVE_TOP, dfRANGE_MOVE_BOTTOM - 1));
+	const st_SECTOR_POS maxSector = getSectorPos(
+		(short)clampCoord(maxX, dfRANGE_MOVE_LEFT, dfRANGE_MOVE_RIGHT - 1),
+		(short)clampCoord(maxY, dfRANGE_MOVE_TOP, dfRANGE_MOVE_BOTTOM - 1));
+
+	// 대상에게 데미지를 줘도 섹터 목록은 바뀌지 않는다 (사망해도 끊김 표시만, 삭제는 루프 끝) → 순회 안전
+	for (int sectorY = minSector._iY; sectorY <= maxSector._iY; ++sectorY)
 	{
-		st_CHARACTER* target = pair.second;
-		if (target == attacker || target->_pSession->_bDisconnect)
+		for (int sectorX = minSector._iX; sectorX <= maxSector._iX; ++sectorX)
 		{
-			continue;
-		}
+			for (st_CHARACTER* target : g_sector[sectorY][sectorX])
+			{
+				if (target == attacker || target->_pSession->_bDisconnect)
+				{
+					continue;
+				}
 
-		// 공격 범위 밖
-		if (target->_shX < minX || target->_shX > maxX || target->_shY < minY || target->_shY > maxY)
-		{
-			continue;
-		}
+				// 공격 범위 밖
+				if (target->_shX < minX || target->_shX > maxX || target->_shY < minY || target->_shY > maxY)
+				{
+					continue;
+				}
 
-		if (target->_chHP <= attackInfo._damage)
-		{
-			target->_chHP = 0;
-		}
-		else
-		{
-			target->_chHP -= attackInfo._damage;
-		}
+				if (target->_chHP <= attackInfo._damage)
+				{
+					target->_chHP = 0;
+				}
+				else
+				{
+					target->_chHP -= attackInfo._damage;
+				}
 
-		// 3. 피해자 기준 주변(피해자 포함)에 데미지
-		//    공격자와 피해자의 섹터가 다를 수 있으므로 공격 패킷과 따로 보낸다
-		sendPacket.clear();
-		npfDamage(&sendPacket, attacker->_dwSessionID, target->_dwSessionID, target->_chHP);
-		sendPacket_Around(target->_pSession, &sendPacket, true);
+				// 3. 피해자 기준 주변(피해자 포함)에 데미지
+				//    공격자와 피해자의 섹터가 다를 수 있으므로 공격 패킷과 따로 보낸다
+				sendPacket.clear();
+				npfDamage(&sendPacket, attacker->_dwSessionID, target->_dwSessionID, target->_chHP);
+				sendPacket_Around(target->_pSession, &sendPacket, true);
 
-		// 4. 사망 → 끊김 표시. 실제 삭제(주변에 DELETE)는 루프 끝 releaseSessions 에서
-		if (target->_chHP == 0)
-		{
-			_LOG(dfLOG_LEVEL_DEBUG, L"Dead id %u (attacker %u)", target->_dwSessionID, attacker->_dwSessionID);
-			fdisconnect(target->_pSession, dfDISCONNECT_DEAD);
+				// 4. 사망 → 끊김 표시. 실제 삭제(주변에 DELETE)는 루프 끝 releaseSessions 에서
+				if (target->_chHP == 0)
+				{
+					_LOG(dfLOG_LEVEL_DEBUG, L"Dead id %u (attacker %u)", target->_dwSessionID, attacker->_dwSessionID);
+					fdisconnect(target->_pSession, dfDISCONNECT_DEAD);
+				}
+			}
 		}
 	}
 
@@ -744,17 +784,23 @@ bool attackProc(st_SESSION* session, SerializationBuffer* packet, const st_ATTAC
 
 bool netPacketProc_Attack1(st_SESSION* session, SerializationBuffer* packet)
 {
+	PRO_BEGIN(L"Attack");
 	return attackProc(session, packet, g_attackInfo[0]);
+	PRO_END(L"Attack");
 }
 
 bool netPacketProc_Attack2(st_SESSION* session, SerializationBuffer* packet)
 {
+	PRO_BEGIN(L"Attack");
 	return attackProc(session, packet, g_attackInfo[1]);
+	PRO_END(L"Attack");
 }
 
 bool netPacketProc_Attack3(st_SESSION* session, SerializationBuffer* packet)
 {
+	PRO_BEGIN(L"Attack");
 	return attackProc(session, packet, g_attackInfo[2]);
+	PRO_END(L"Attack");
 }
 
 bool netPacketProc_Echo(st_SESSION* session, SerializationBuffer* packet)

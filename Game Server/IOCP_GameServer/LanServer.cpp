@@ -1,7 +1,9 @@
 ﻿#include "LanServer.h"
 #include <process.h>
 #include <conio.h>
+#include <cstdio>
 #include "CrashDump.h"
+#include "Profile.h"
 
 CrashDump g_crashDump;
 OVERLAPPED g_sendPostOL;
@@ -119,7 +121,24 @@ void LanServer::Update()
         {
             int ch = _getch();
 
-            if (ch == 'q' || ch == 'Q')
+            if (ch == 's' || ch == 'S')
+            {
+                SYSTEMTIME st;
+                GetLocalTime(&st);
+
+                wchar_t fileName[64];
+                swprintf_s(fileName, L"Profile_%04d%02d%02d_%02d%02d%02d.txt",
+                    st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+
+                ProfileDataOutText(fileName);
+                wprintf(L"[Profile] save : %ls\n", fileName);   // 로케일 설정이 없어서 ASCII로 출력
+            }
+            else if (ch == 'r' || ch == 'R')
+            {
+                ProfileReset();
+                wprintf(L"[Profile] reset\n");
+            }
+            else if (ch == 'q' || ch == 'Q')
             {
                 closesocket(listen_sock);
                 for (auto i = 0; i < CLIENT; ++i)
@@ -149,6 +168,8 @@ bool LanServer::disconnect(uint64_t sessionID)
 
 bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
 {
+    PRO_SCOPE(L"sendPacket");
+
     Session* session = sessions[sessionID & INDEX_MASK];
     if (session == nullptr || session->sessionID != sessionID)
     {
@@ -174,17 +195,17 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
     session->sendRear = (session->sendRear + 1) & ce_SendArrayMask;
     InterlockedIncrement(&session->sendArrayCount);
 
-    if (session->sendflag == 0)
-    {
-        InterlockedIncrement(&session->count);
-        PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
-    }
+    InterlockedIncrement(&session->count);
+    PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
 
     return true;
 }
 
 SerializationBuffer* LanServer::allocPacket()
 {
+    // new 비용 측정
+    PRO_SCOPE(L"allocPacket");
+
     SerializationBuffer* packet = new SerializationBuffer;
     packet->clear();
     return packet;
@@ -192,6 +213,9 @@ SerializationBuffer* LanServer::allocPacket()
 
 void LanServer::freePacket(SerializationBuffer* packet)
 {
+    // delete 비용 측정
+    PRO_SCOPE(L"freePacket");
+
     delete packet;
 }
 
@@ -251,11 +275,16 @@ void LanServer::IOCPThread()
             packet.moveReadPos(dequeueRet);
             //printf("[recv] dequeueRet:%d packet size:%d\n", dequeueRet, packet.getDataSize());
 
+            PRO_BEGIN(L"OnRecv");
             OnRecv(session->sessionID, &packet);
+            PRO_END(L"OnRecv");
+
             recvPost(session);
         }
         else if (&(session->sendOL->overlapped) == overlapped)
         {
+            PRO_SCOPE(L"SendComplete");
+
             // WSABUF에 걸려있는 버퍼가 없는데, send 완료 통지가 오는게 말이 안됨
             if (session->sendingCount == 0)
             {
@@ -373,6 +402,8 @@ void LanServer::acceptThread()
 
 bool LanServer::sendPost(Session* session)
 {
+    PRO_SCOPE(L"sendPost");
+
     while (true)
     {
         if (InterlockedExchange(&(session->sendflag), 1) == 1)
@@ -416,7 +447,10 @@ bool LanServer::sendPost(Session* session)
     memset(&(session->sendOL->overlapped), 0, sizeof(session->sendOL->overlapped));
     InterlockedIncrement(&(session->count));
     
+    PRO_BEGIN(L"WSASend");
     auto sendRet = WSASend(session->socket, wsabufs, cnt, NULL, 0, &(session->sendOL->overlapped), NULL);
+    PRO_END(L"WSASend");
+
     if (sendRet == SOCKET_ERROR)
     {
         if (WSAGetLastError() != WSA_IO_PENDING)
@@ -450,7 +484,11 @@ bool LanServer::recvPost(Session* session)
     InterlockedIncrement(&(session->count));
 
     unsigned long flags = 0;
+
+    PRO_BEGIN(L"WSARecv");
     auto recvRet = WSARecv(session->socket, &recvWsaBuf, 1, NULL, &flags, &(session->recvOL->overlapped), NULL);
+    PRO_END(L"WSARecv");
+
     if (recvRet == SOCKET_ERROR)
     {
         if (WSAGetLastError() != WSA_IO_PENDING)
@@ -471,6 +509,8 @@ bool LanServer::recvPost(Session* session)
 
 bool LanServer::releaseSession(Session* session)
 {
+    PRO_SCOPE(L"releaseSession");
+
     uint64_t sessionID = session->sessionID;
     uint16_t index = static_cast<uint16_t>(sessionID & INDEX_MASK);
 

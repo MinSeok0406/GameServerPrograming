@@ -19,8 +19,8 @@ bool Monitor::monitorInit()
 {
     PdhAddCounter(_cpuQuery, L"\\Processor(_Total)\\% Processor Time", NULL, &_cpuTotal);
     PdhAddCounter(_cpuQuery, L"\\Processor(_Total)\\% User Time", NULL, &_cpuProcess);
-    PdhAddCounter(_cpuQuery, L"\\Process(_Total)\\Private Bytes", NULL, &_processUserMemory);
-    PdhAddCounter(_cpuQuery, L"\\Process(_Total)\\Pool Nonpaged Bytes", NULL, &_processNonPagedMemory);
+    PdhAddCounter(_cpuQuery, L"\\Process(IOCP_GameServer)\\Private Bytes", NULL, &_processUserMemory);
+    PdhAddCounter(_cpuQuery, L"\\Process(IOCP_GameServer)\\Pool Nonpaged Bytes", NULL, &_processNonPagedMemory);
     PdhAddCounter(_cpuQuery, L"\\Memory\\Available Bytes", NULL, &_availableMemory);
     PdhAddCounter(_cpuQuery, L"\\Memory\\Pool Nonpaged Bytes", NULL, &_nonPagedMemory);
 

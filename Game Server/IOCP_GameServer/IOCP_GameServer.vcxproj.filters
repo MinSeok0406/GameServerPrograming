@@ -23,6 +23,9 @@
     <ClCompile Include="NetworkMonitor.cpp">
       <Filter>Monitoring</Filter>
     </ClCompile>
+    <ClCompile Include="Profile.cpp">
+      <Filter>Profiler</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="protocol.h" />
@@ -47,6 +50,9 @@
     <ClInclude Include="NetworkMonitor.h">
       <Filter>Monitoring</Filter>
     </ClInclude>
+    <ClInclude Include="Profile.h">
+      <Filter>Profiler</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="IOCPCore">
@@ -63,6 +69,9 @@
     </Filter>
     <Filter Include="Monitoring">
       <UniqueIdentifier>{db262949-cda3-446b-9d45-80ddb7f26a47}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Profiler">
+      <UniqueIdentifier>{2f9c88b0-75e4-4889-aa0c-6e589d8c4019}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
 </Project>

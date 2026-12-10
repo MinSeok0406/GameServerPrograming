@@ -28,6 +28,9 @@
     <Filter Include="Server\OldCode">
       <UniqueIdentifier>{dc7180ce-588b-490d-9969-8c914b2c8002}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Profiler">
+      <UniqueIdentifier>{2b4c8335-af95-4df4-b54b-d3c5c0010d96}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="RingBuffer.cpp">
@@ -75,6 +78,9 @@
     <ClCompile Include="Sector.cpp">
       <Filter>Server\Contents</Filter>
     </ClCompile>
+    <ClCompile Include="Profile.cpp">
+      <Filter>Profiler</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="RingBuffer.h">
@@ -118,6 +124,9 @@
     </ClInclude>
     <ClInclude Include="Sector.h">
       <Filter>Server\Contents</Filter>
+    </ClInclude>
+    <ClInclude Include="Profile.h">
+      <Filter>Profiler</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>
