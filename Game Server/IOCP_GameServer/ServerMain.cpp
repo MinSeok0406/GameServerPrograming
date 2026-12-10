@@ -7,7 +7,7 @@ using namespace std;
 #pragma comment(lib, "Winmm.lib")
 #pragma comment(lib, "Ws2_32.lib")
 
-#define SERVERPORT 6000
+#define SERVERPORT 46000
 
 uint64_t acceptCount = 0;
 uint64_t acceptCountTotal = 0;

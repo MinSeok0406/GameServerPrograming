@@ -1,5 +1,19 @@
-﻿  RingBuffer.cpp
+﻿  Contents.cpp
+  CpuUsage.cpp
+  CrashDump.cpp
+  Log.cpp
+  Main.cpp
+  MakePacket.cpp
+  Monitor.cpp
+  NetWork.cpp
+  NetworkMonitor.cpp
+  Profile.cpp
+  RingBuffer.cpp
+  Sector.cpp
   SerializationBuffer.cpp
   Server.cpp
+  ServerMonitor.cpp
+  Test.cpp
   코드를 생성하고 있습니다...
-  MMOTCPFighter_Server.vcxproj -> C:\GamePrograming\Game Server\MMOTCPFighter_Server\x64\Debug\MMOTCPFighter_Server.exe
+  LINK : C:\GameServerPrograming\Game Server\MMOTCPFighter_Server\x64\Debug\MMOTCPFighter_Server.exe을(를) 찾을 수 없거나 마지막 증분 링크에 의해 빌드되지 않았습니다. 전체 링크를 수행하고 있습니다.
+  MMOTCPFighter_Server.vcxproj -> C:\GameServerPrograming\Game Server\MMOTCPFighter_Server\x64\Debug\MMOTCPFighter_Server.exe

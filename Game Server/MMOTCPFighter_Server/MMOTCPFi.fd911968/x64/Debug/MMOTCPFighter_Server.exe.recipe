@@ -2,7 +2,7 @@
 <Project>
   <ProjectOutputs>
     <ProjectOutput>
-      <FullPath>C:\GamePrograming\Game Server\MMOTCPFighter_Server\x64\Debug\MMOTCPFighter_Server.exe</FullPath>
+      <FullPath>C:\GameServerPrograming\Game Server\MMOTCPFighter_Server\x64\Debug\MMOTCPFighter_Server.exe</FullPath>
     </ProjectOutput>
   </ProjectOutputs>
   <ContentFiles />
