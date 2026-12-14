@@ -9,6 +9,7 @@ CrashDump g_crashDump;
 OVERLAPPED g_sendPostOL;
 
 extern uint64_t acceptCount;
+constexpr long ce_releaseFlag = 0x40000000;
 
 bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, unsigned long NumberOfConcurrentThreads)
 {
@@ -171,18 +172,28 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
     PRO_SCOPE(L"sendPacket");
 
     Session* session = sessions[sessionID & INDEX_MASK];
+
+    if (InterlockedIncrement(&session->count) & ce_releaseFlag)
+    {
+        InterlockedDecrement(&session->count);
+        freePacket(packet);
+        return false;
+    }
+
     if (session == nullptr || session->sessionID != sessionID)
     {
-        g_crashDump.Crash();
+        //g_crashDump.Crash();
         freePacket(packet);
+        decrementCount(session);
         return false;
     }
 
     if (session->sendArrayCount >= ce_SendArraySize)
     {
-        g_crashDump.Crash();
+        //g_crashDump.Crash();
         freePacket(packet);
         disconnect(sessionID);
+        decrementCount(session);
         return false;
     }
 
@@ -197,6 +208,9 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
 
     InterlockedIncrement(&session->count);
     PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
+
+    // count 가 0이면 releaseSession 수행
+    decrementCount(session);
 
     return true;
 }
@@ -302,12 +316,7 @@ void LanServer::IOCPThread()
             sendPost(session);
         }
 
-        if (InterlockedDecrement(&(session->count)) == 0)
-        {
-            //printf("Delete session\n");
-            //printf("count : %d\n", session->count);
-            releaseSession(session);
-        }
+        decrementCount(session);
 
         //printf("Accept : %d \t Disconnect : %d \t Release : %d\n", sessionCount, disconnectCount, releaseCount);
     }
@@ -391,12 +400,7 @@ void LanServer::acceptThread()
 
         recvPost(session);
 
-        if (InterlockedDecrement(&(session->count)) == 0)
-        {
-            //printf("Delete session\n");
-            //printf("count : %d\n", session->count);
-            releaseSession(session);
-        }
+        decrementCount(session);
     }
 }
 
@@ -456,10 +460,7 @@ bool LanServer::sendPost(Session* session)
         if (WSAGetLastError() != WSA_IO_PENDING)
         {
             disconnect(session->sessionID);
-            if (InterlockedDecrement(&(session->count)) == 0)
-            {
-                releaseSession(session);
-            }
+            decrementCount(session);
             return false;
         }
     }
@@ -494,10 +495,7 @@ bool LanServer::recvPost(Session* session)
         if (WSAGetLastError() != WSA_IO_PENDING)
         {
             disconnect(session->sessionID);
-            if (InterlockedDecrement(&(session->count)) == 0)
-            {
-                releaseSession(session);
-            }
+            decrementCount(session);
             return false;
         }
     }
@@ -509,6 +507,11 @@ bool LanServer::recvPost(Session* session)
 
 bool LanServer::releaseSession(Session* session)
 {
+    if (InterlockedCompareExchange(&session->count, ce_releaseFlag, 0) != 0)
+    {
+        return false;
+    }
+
     PRO_SCOPE(L"releaseSession");
 
     uint64_t sessionID = session->sessionID;
@@ -539,5 +542,15 @@ bool LanServer::releaseSession(Session* session)
     AcquireSRWLockExclusive(&indexLock);
     sessionIndex.push(index);
     ReleaseSRWLockExclusive(&indexLock);
+    return true;
+}
+
+bool LanServer::decrementCount(Session* session)
+{
+    if (InterlockedDecrement(&session->count) == 0)
+    {
+        releaseSession(session);
+    }
+
     return true;
 }

@@ -7,7 +7,7 @@ using namespace std;
 
 #pragma comment(lib, "winmm.lib")
 
-#define CLIENT 2
+#define CLIENT 10
 
 CrashDump g_crashDump;
 
@@ -127,30 +127,26 @@ void LockFreeQueue<T>::enqueue(T data)
     uint64_t tail;
     uint64_t next;
     Node* tnode;
-    int linkCount = 0;
 
     do
     {
         tail = _tail;
         tnode = toNode(tail);
-        next = pack(newNode, getCnt(tail) + 1);
-        if (tnode->next == nullptr)
+        Node* tnext = tnode->next;
+
+        if (tnext != nullptr)
         {
-            if (InterlockedCompareExchangePointer((PVOID* volatile)&tnode->next, newNode, nullptr) == nullptr)
-            {
-                ++linkCount;
-                writeLog(_size, LogType::ENQUEUE1, (void*)tail, newNode, tnode, (void*)(uint64_t)linkCount);
+            uint64_t helpTail = pack(tnext, getCnt(tail) + 1);
+            auto ret = InterlockedCompareExchange64((LONG64* volatile)&_tail, (LONG64)helpTail, (LONG64)tail);
+            continue;
+        }
 
-                auto ret = InterlockedCompareExchange64((LONG64* volatile)&_tail, (LONG64)next, (LONG64)tail);
-                writeLog(_size, LogType::ENQUEUE2, (void*)tail, (void*)next, newNode, (void*)ret);
-
-                if (ret == tail)
-                {
-                    break;
-                }
-
-                g_crashDump.Crash();
-            }
+        if (InterlockedCompareExchangePointer((PVOID* volatile)&tnode->next, newNode, nullptr) == nullptr)
+        {
+            next = pack(newNode, getCnt(tail) + 1);
+            auto ret = InterlockedCompareExchange64((LONG64* volatile)&_tail, (LONG64)next, (LONG64)tail);
+            writeLog(_size, LogType::ENQUEUE2, (void*)tail, (void*)next, newNode, (void*)ret);
+            break;
         }
 
     } while (true);
@@ -188,14 +184,14 @@ void LockFreeQueue<T>::dequeue(T& data)
         }
 
         // head가 tail을 앞지르지 않도록 tail부터 밀어주는 코드
-        /*if (toNode(tail) == hnode)
+        if (toNode(tail) == hnode)
         {
             uint64_t helpTail = pack(next, getCnt(tail) + 1);
             uint64_t ret = (uint64_t)InterlockedCompareExchange64((LONG64 volatile*)&_tail, (LONG64)helpTail, (LONG64)tail);
             writeLog(_size, LogType::DEQUEUE_HELP, (void*)tail, (void*)helpTail, hnode, (void*)ret);
             g_crashDump.Crash();
             continue;
-        }*/
+        }
 
         T value = next->data;
 
@@ -239,12 +235,12 @@ uint32_t __stdcall threadProc(LPVOID param)
 
     while (true)
     {
-        for (auto i = 0; i < 1; ++i)
+        for (auto i = 0; i < 7; ++i)
         {
             g_queue.enqueue(data);
         }
 
-        for (auto i = 0; i < 1; ++i)
+        for (auto i = 0; i < 10; ++i)
         {
             g_queue.dequeue(data);
         }

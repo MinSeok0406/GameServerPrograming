@@ -63,6 +63,7 @@ private:
     bool recvPost(Session* session);
 
     bool releaseSession(Session* session);
+    bool decrementCount(Session* session);
 
     SOCKET listen_sock;
     SRWLOCK indexLock;

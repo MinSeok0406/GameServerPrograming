@@ -785,22 +785,25 @@ bool attackProc(st_SESSION* session, SerializationBuffer* packet, const st_ATTAC
 bool netPacketProc_Attack1(st_SESSION* session, SerializationBuffer* packet)
 {
 	PRO_BEGIN(L"Attack");
-	return attackProc(session, packet, g_attackInfo[0]);
+	auto ret = attackProc(session, packet, g_attackInfo[0]);
 	PRO_END(L"Attack");
+	return ret;
 }
 
 bool netPacketProc_Attack2(st_SESSION* session, SerializationBuffer* packet)
 {
 	PRO_BEGIN(L"Attack");
-	return attackProc(session, packet, g_attackInfo[1]);
+	auto ret = attackProc(session, packet, g_attackInfo[1]);
 	PRO_END(L"Attack");
+	return ret;
 }
 
 bool netPacketProc_Attack3(st_SESSION* session, SerializationBuffer* packet)
 {
 	PRO_BEGIN(L"Attack");
-	return attackProc(session, packet, g_attackInfo[2]);
+	auto ret = attackProc(session, packet, g_attackInfo[2]);
 	PRO_END(L"Attack");
+	return ret;
 }
 
 bool netPacketProc_Echo(st_SESSION* session, SerializationBuffer* packet)
