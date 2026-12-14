@@ -49,4 +49,7 @@ struct Session
     RecvOverlapped* recvOL;
     long count;
     long sendflag;
+
+    // release 여부 파악
+    long releaseFlag;
 };

@@ -9,7 +9,6 @@ CrashDump g_crashDump;
 OVERLAPPED g_sendPostOL;
 
 extern uint64_t acceptCount;
-constexpr long ce_releaseFlag = 0x40000000;
 
 bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, unsigned long NumberOfConcurrentThreads)
 {
@@ -173,12 +172,12 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
 
     Session* session = sessions[sessionID & INDEX_MASK];
 
-    if (InterlockedIncrement(&session->count) & ce_releaseFlag)
+    if (InterlockedCompareExchange(&session->releaseFlag, session->releaseFlag, 0) != 0)
     {
-        InterlockedDecrement(&session->count);
-        freePacket(packet);
-        return false;
+        return true;
     }
+
+    session->count++;
 
     if (session == nullptr || session->sessionID != sessionID)
     {
@@ -210,7 +209,7 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
     PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
 
     // count 가 0이면 releaseSession 수행
-    decrementCount(session);
+    session->count--;
 
     return true;
 }
@@ -382,6 +381,7 @@ void LanServer::acceptThread()
 
         session->count = 1;
         session->sendflag = 0;
+        session->releaseFlag = 0x00000000;
 
         session->sendOL = new SendOverlapped;
         memset(&(session->sendOL->overlapped), 0, sizeof(session->sendOL->overlapped));
@@ -507,9 +507,9 @@ bool LanServer::recvPost(Session* session)
 
 bool LanServer::releaseSession(Session* session)
 {
-    if (InterlockedCompareExchange(&session->count, ce_releaseFlag, 0) != 0)
+    if (InterlockedCompareExchange(&session->releaseFlag, 0x00000001, session->count) != 0)
     {
-        return false;
+        return true;
     }
 
     PRO_SCOPE(L"releaseSession");
