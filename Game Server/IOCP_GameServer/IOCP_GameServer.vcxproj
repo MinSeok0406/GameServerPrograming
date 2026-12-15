@@ -147,6 +147,7 @@
     <ClCompile Include="LanServer.cpp" />
     <ClCompile Include="Monitor.cpp" />
     <ClCompile Include="NetworkMonitor.cpp" />
+    <ClCompile Include="ObjectFreeList.cpp" />
     <ClCompile Include="Profile.cpp" />
     <ClCompile Include="RingBuffer.cpp" />
     <ClCompile Include="SerializationBuffer.cpp" />
@@ -158,6 +159,7 @@
     <ClInclude Include="LanServer.h" />
     <ClInclude Include="Monitor.h" />
     <ClInclude Include="NetworkMonitor.h" />
+    <ClInclude Include="ObjectFreeList.h" />
     <ClInclude Include="Profile.h" />
     <ClInclude Include="protocol.h" />
     <ClInclude Include="RingBuffer.h" />

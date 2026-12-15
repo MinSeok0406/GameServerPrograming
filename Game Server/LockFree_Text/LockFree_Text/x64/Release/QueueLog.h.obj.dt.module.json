@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "LockFree_Text\\x64\\Release\\QueueLog.obj",
+            "outputs": [
+                "LockFree_Text\\x64\\Release\\QueueLog.h.obj.dt.module.json",
+                "LockFree_Text\\x64\\Release\\QueueLog.h.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}

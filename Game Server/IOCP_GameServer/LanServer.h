@@ -1,27 +1,23 @@
 ﻿#pragma once
-#include <map>
-#include <array>
 #include <stack>
 #include "protocol.h"
 #include "SerializationBuffer.h"
+#include "ObjectFreeList.h"
 
 #define CLIENT 6
 
-constexpr uint64_t MAX_SESSION = 32 * 1024;
+constexpr uint64_t MAX_SESSION = 64 * 1024;
 constexpr uint64_t INDEX_MASK = MAX_SESSION - 1;
+
+constexpr uint32_t ce_PacketPoolInit = 10000;
 
 class LanServer
 {
 public:
-    LanServer() : listen_sock(NULL), hcp(NULL)
+    LanServer() : listen_sock(NULL), hcp(NULL), packetPool(ce_PacketPoolInit, false)
     {
         // 세션 배열 초기화
         InitializeSRWLock(&indexLock);
-        sessions.fill(nullptr);
-        for (int i = MAX_SESSION - 1; i >= 0; --i)
-        {
-            sessionIndex.push(static_cast<uint16_t>(i));
-        }
 
         for (auto i = 0; i < CLIENT; ++i)
         {
@@ -36,7 +32,7 @@ public:
     LanServer(const LanServer&) = delete;
     LanServer& operator=(const LanServer&) = delete;
     
-    bool Start(uint16_t port, unsigned long workerThread, bool isNagle, unsigned long NumberOfConcurrentThreads);
+    bool Start(uint16_t port, unsigned long workerThread, bool isNagle, unsigned long NumberOfConcurrentThreads, uint32_t maxSessionCount);
     void Stop();
     void Update();
 
@@ -65,11 +61,20 @@ private:
     bool releaseSession(Session* session);
     bool decrementCount(Session* session);
 
+    // [IO-RELEASE] sessionID 로 세션을 찾아 count 로 붙잡는다.
+    //  성공하면 세션 포인터, 이미 release 됐거나 다른 세션이면 nullptr
+    //  성공했으면 사용 후 반드시 decrementCount 로 놓아야 한다.
+    Session* acquireSession(uint64_t sessionID);
+
+    // [SESSION-ARRAY] 세션에 남은 패킷을 전부 반납 (releaseSession, Stop 에서 사용)
+    bool clearSendPackets(Session* session);
+
     SOCKET listen_sock;
     SRWLOCK indexLock;
 
-    // 동기화 필요 -> 락을 사용하든 락프리를 사용하든 해결해야 함
-    std::array<Session*, MAX_SESSION> sessions;
+    Session* sessions = nullptr;
+    uint32_t maxSession = 0;
+
     std::stack<uint16_t> sessionIndex;
 
     uint64_t idCounter = 0;
@@ -77,4 +82,6 @@ private:
 
     HANDLE hcp;
     HANDLE hThreads[CLIENT];
+
+    ObjectFreeList<SerializationBuffer> packetPool;
 };

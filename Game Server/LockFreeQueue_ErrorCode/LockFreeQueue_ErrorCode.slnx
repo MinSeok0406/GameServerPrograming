@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="LockFreeQueue_ErrorCode.vcxproj" Id="621ddce6-1c9b-4c99-8b5d-8885044d0707" />
+</Solution>

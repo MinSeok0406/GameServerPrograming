@@ -146,11 +146,14 @@
     <ClCompile Include="LF_Queue.cpp" />
     <ClCompile Include="LF_Stack.cpp" />
     <ClCompile Include="ObjectFreeList.cpp" />
+    <ClCompile Include="QueueTest.cpp" />
     <ClCompile Include="Test.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="CrashDump.h" />
+    <ClInclude Include="LockFreeQueue.h" />
     <ClInclude Include="ObjectFreeList.h" />
+    <ClInclude Include="QueueLog.h" />
   </ItemGroup>
   <ItemGroup>
     <Natvis Include="nat.natvis" />

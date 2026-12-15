@@ -10,8 +10,51 @@ OVERLAPPED g_sendPostOL;
 
 extern uint64_t acceptCount;
 
-bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, unsigned long NumberOfConcurrentThreads)
+bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, unsigned long NumberOfConcurrentThreads, uint32_t maxSessionCount)
 {
+    if (maxSessionCount == 0 || maxSessionCount > MAX_SESSION)
+    {
+        return false;
+    }
+
+    maxSession = maxSessionCount;
+    sessions = new Session[maxSession];
+
+    for (uint32_t i = 0; i < maxSession; ++i)
+    {
+        Session& session = sessions[i];
+
+        session.sendOL = new SendOverlapped;
+        session.sendOL->overlappedType = (uint32_t)TYPE::SEND;
+        session.recvOL = new RecvOverlapped;
+        session.recvOL->overlappedType = (uint32_t)TYPE::RECV;
+
+        for (auto j = 0; j < ce_SendArraySize; ++j)
+        {
+            session.sendArray[j] = nullptr;
+        }
+
+        for (auto j = 0; j < ce_MaxWsaBuf; ++j)
+        {
+            session.sendingPackets[j] = nullptr;
+        }
+
+        session.sessionID = 0;
+        session.socket = INVALID_SOCKET;
+        session.sendRear = 0;
+        session.sendFront = 0;
+        session.sendArrayCount = 0;
+        session.sendingCount = 0;
+        session.sendflag = 0;
+
+        session.ioRelease = ce_ReleaseFlagOn;
+    }
+
+    for (auto i = (int)maxSession - 1; i >= 0; --i)
+    {
+        sessionIndex.push(static_cast<uint16_t>(i));
+    }
+
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
     {
@@ -95,18 +138,23 @@ void LanServer::Stop()
         CloseHandle(hThreads[i]);
     }
 
-    for (auto& session : sessions)
+    if (sessions != nullptr)
     {
-        if (session == nullptr)
+        for (uint32_t i = 0; i < maxSession; ++i)
         {
-            continue;
+            Session& session = sessions[i];
+            if (session.releaseFlag == 0)
+            {
+                closesocket(session.socket);
+                clearSendPackets(&session);
+            }
+
+            delete session.sendOL;
+            delete session.recvOL;
         }
 
-        closesocket(session->socket);
-        delete session->recvOL;
-        delete session->sendOL;
-        delete session;
-        session = nullptr;
+        delete[] sessions;
+        sessions = nullptr;
     }
 
     CloseHandle(hcp);
@@ -155,14 +203,15 @@ void LanServer::Update()
 
 bool LanServer::disconnect(uint64_t sessionID)
 {
-    Session* session = sessions[sessionID & INDEX_MASK];
-    if (session == nullptr || session->sessionID != sessionID)
+    Session* session = acquireSession(sessionID);
+    if (session == nullptr)
     {
         return false;
     }
 
     CancelIoEx((HANDLE)session->socket, NULL);
 
+    decrementCount(session);
     return true;
 }
 
@@ -170,20 +219,10 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
 {
     PRO_SCOPE(L"sendPacket");
 
-    Session* session = sessions[sessionID & INDEX_MASK];
-
-    if (InterlockedCompareExchange(&session->releaseFlag, session->releaseFlag, 0) != 0)
+    Session* session = acquireSession(sessionID);
+    if (session == nullptr)
     {
-        return true;
-    }
-
-    session->count++;
-
-    if (session == nullptr || session->sessionID != sessionID)
-    {
-        //g_crashDump.Crash();
         freePacket(packet);
-        decrementCount(session);
         return false;
     }
 
@@ -191,7 +230,7 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
     {
         //g_crashDump.Crash();
         freePacket(packet);
-        disconnect(sessionID);
+        CancelIoEx((HANDLE)session->socket, NULL);
         decrementCount(session);
         return false;
     }
@@ -209,7 +248,7 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
     PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
 
     // count 가 0이면 releaseSession 수행
-    session->count--;
+    decrementCount(session);
 
     return true;
 }
@@ -219,7 +258,7 @@ SerializationBuffer* LanServer::allocPacket()
     // new 비용 측정
     PRO_SCOPE(L"allocPacket");
 
-    SerializationBuffer* packet = new SerializationBuffer;
+    SerializationBuffer* packet = packetPool.Alloc();
     packet->clear();
     return packet;
 }
@@ -229,7 +268,7 @@ void LanServer::freePacket(SerializationBuffer* packet)
     // delete 비용 측정
     PRO_SCOPE(L"freePacket");
 
-    delete packet;
+    packetPool.Free(packet);
 }
 
 uint32_t __stdcall LanServer::IOCPThreadProc(LPVOID arg)
@@ -359,42 +398,35 @@ void LanServer::acceptThread()
         sessionIndex.pop();
         ReleaseSRWLockExclusive(&indexLock);
 
-        Session* session = new Session;
+        Session* session = &sessions[index];
+
+        // [IO-RELEASE] 반납된 칸인지 확인 (인덱스 중복 검출)
+        if (session->releaseFlag != 1)
+        {
+            g_crashDump.Crash();
+        }
+
+        InterlockedIncrement(&session->count);
+
         session->sessionID = (++idCounter << 16) | index;
         session->socket = client_sock;
         memcpy(session->ip, ip, sizeof(ip));
         session->port = port;
+        session->recvQ.ClearBuffer();
         session->sendRear = 0;
         session->sendFront = 0;
         session->sendArrayCount = 0;
         session->sendingCount = 0;
-        
-        for (auto i = 0; i < ce_SendArraySize; ++i)
-        {
-            session->sendArray[i] = nullptr;
-        }
-
-        for (auto i = 0; i < ce_MaxWsaBuf; ++i)
-        {
-            session->sendingPackets[i] = nullptr;
-        }
-
-        session->count = 1;
         session->sendflag = 0;
-        session->releaseFlag = 0x00000000;
 
-        session->sendOL = new SendOverlapped;
         memset(&(session->sendOL->overlapped), 0, sizeof(session->sendOL->overlapped));
-        session->sendOL->overlappedType = (uint32_t)TYPE::SEND;
-
-        session->recvOL = new RecvOverlapped;
         memset(&(session->recvOL->overlapped), 0, sizeof(session->recvOL->overlapped));
-        session->recvOL->overlappedType = (uint32_t)TYPE::RECV;
 
         CreateIoCompletionPort((HANDLE)session->socket, hcp, (uint64_t)session, 0);
 
-        sessions[index] = session;
         InterlockedIncrement(&sessionCount);
+
+        InterlockedExchange(&session->releaseFlag, 0);
 
         OnAccept(session->sessionID, session->ip, session->port);
 
@@ -507,9 +539,9 @@ bool LanServer::recvPost(Session* session)
 
 bool LanServer::releaseSession(Session* session)
 {
-    if (InterlockedCompareExchange(&session->releaseFlag, 0x00000001, session->count) != 0)
+    if (InterlockedCompareExchange64(&session->ioRelease, ce_ReleaseFlagOn, 0) != 0)
     {
-        return true;
+        return false;
     }
 
     PRO_SCOPE(L"releaseSession");
@@ -517,25 +549,12 @@ bool LanServer::releaseSession(Session* session)
     uint64_t sessionID = session->sessionID;
     uint16_t index = static_cast<uint16_t>(sessionID & INDEX_MASK);
 
-    for (long i = 0; i < session->sendingCount; ++i)
-    {
-        freePacket(session->sendingPackets[i]);
-    }
+    clearSendPackets(session);
 
-    while (session->sendArrayCount > 0)
-    {
-        freePacket(session->sendArray[session->sendFront]);
-        session->sendFront = (session->sendFront + 1) & ce_SendArrayMask;
-        --session->sendArrayCount;
-    }
-
-    sessions[index] = nullptr;
     closesocket(session->socket);
-    OnRelease(session->sessionID);
+    session->socket = INVALID_SOCKET;
 
-    delete session->recvOL;
-    delete session->sendOL;
-    delete session;
+    OnRelease(session->sessionID);
 
     InterlockedDecrement(&sessionCount);
 
@@ -550,6 +569,61 @@ bool LanServer::decrementCount(Session* session)
     if (InterlockedDecrement(&session->count) == 0)
     {
         releaseSession(session);
+    }
+
+    return true;
+}
+
+// ----------------------------------------------------------------------
+// [IO-RELEASE] 세션 붙잡기
+//  ① 먼저 count 를 올리고 ② 그 다음에 확인한다. (확인 → 잡기 순서면 그 사이에 release 가 끼어듦)
+//  - releaseFlag == 1 : release CAS 가 이미 성공한 세션
+//  - ID 불일치        : 반납 후 다른 접속에 재사용된 세션
+//  실패 시 decrementCount 로 내려도 안전하다.
+//  count 가 0 이 되어 releaseSession 을 불러도, ioRelease 가 {0, 0} 이 아니면 CAS 가 실패하므로
+//  중복 release 가 저절로 걸러진다.
+// ----------------------------------------------------------------------
+Session* LanServer::acquireSession(uint64_t sessionID)
+{
+    uint64_t index = sessionID & INDEX_MASK;
+    if (index >= maxSession)
+    {
+        return nullptr;
+    }
+
+    Session* session = &sessions[index];
+
+    InterlockedIncrement(&session->count);
+
+    if (session->releaseFlag == 1 || session->sessionID != sessionID)
+    {
+        decrementCount(session);
+        return nullptr;
+    }
+
+    return session;
+}
+
+// ----------------------------------------------------------------------
+// [SESSION-ARRAY] 세션에 남은 패킷을 전부 풀에 반납하고 슬롯을 비운다.
+//  슬롯을 nullptr 로 비워 두는 게 중요하다.
+//  → accept 에서 초기화 루프를 없앨 수 있고, sendPacket 의 슬롯 검사도 유지된다.
+// ----------------------------------------------------------------------
+bool LanServer::clearSendPackets(Session* session)
+{
+    for (auto i = 0; i < session->sendingCount; ++i)
+    {
+        freePacket(session->sendingPackets[i]);
+        session->sendingPackets[i] = nullptr;
+    }
+    session->sendingCount = 0;
+
+    while (session->sendArrayCount > 0)
+    {
+        freePacket(session->sendArray[session->sendFront]);
+        session->sendArray[session->sendFront] = nullptr;
+        session->sendFront = (session->sendFront + 1) & ce_SendArrayMask;
+        --session->sendArrayCount;
     }
 
     return true;

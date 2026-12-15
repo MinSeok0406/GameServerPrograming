@@ -26,6 +26,9 @@
     <ClCompile Include="Profile.cpp">
       <Filter>Profiler</Filter>
     </ClCompile>
+    <ClCompile Include="ObjectFreeList.cpp">
+      <Filter>ObjectFreeList</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="protocol.h" />
@@ -53,6 +56,9 @@
     <ClInclude Include="Profile.h">
       <Filter>Profiler</Filter>
     </ClInclude>
+    <ClInclude Include="ObjectFreeList.h">
+      <Filter>ObjectFreeList</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="IOCPCore">
@@ -72,6 +78,9 @@
     </Filter>
     <Filter Include="Profiler">
       <UniqueIdentifier>{2f9c88b0-75e4-4889-aa0c-6e589d8c4019}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ObjectFreeList">
+      <UniqueIdentifier>{a1750a73-a7a6-44fb-b45c-a6b91248cbac}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
 </Project>

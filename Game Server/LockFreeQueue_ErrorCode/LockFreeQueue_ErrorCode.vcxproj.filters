@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="ObjectFreeList.cpp" />
+    <ClCompile Include="CrashDump.cpp" />
+    <ClCompile Include="Main.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="ObjectFreeList.h" />
+    <ClInclude Include="CrashDump.h" />
+    <ClInclude Include="QueueLog.h" />
+    <ClInclude Include="LockFreeQueue.h" />
+  </ItemGroup>
+</Project>

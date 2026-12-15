@@ -7,7 +7,7 @@ using namespace std;
 #pragma comment(lib, "Winmm.lib")
 #pragma comment(lib, "Ws2_32.lib")
 
-#define SERVERPORT 46000
+#define SERVERPORT 6000
 
 uint64_t acceptCount = 0;
 uint64_t acceptCountTotal = 0;
@@ -72,7 +72,7 @@ int wmain()
     HANDLE hThread;
     hThread = (HANDLE)_beginthreadex(NULL, 0, monitorThread, NULL, 0, NULL);
 
-    if (!server.Start(SERVERPORT, 6, true, si.dwNumberOfProcessors))
+    if (!server.Start(SERVERPORT, 6, true, si.dwNumberOfProcessors, 20000))
     {
         return 1;
     }

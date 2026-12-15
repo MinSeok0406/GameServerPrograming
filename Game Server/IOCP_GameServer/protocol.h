@@ -5,9 +5,11 @@
 #include "RingBuffer.h"
 #include "SerializationBuffer.h"
 
-constexpr int ce_SendArraySize = (1 << 15);
+constexpr int ce_SendArraySize = (1 << 10);
 constexpr int ce_SendArrayMask = ce_SendArraySize - 1;
 constexpr int ce_MaxWsaBuf = 300;
+
+constexpr int64_t ce_ReleaseFlagOn = (int64_t)1 << 32;
 
 enum class TYPE
 {
@@ -47,9 +49,15 @@ struct Session
 
     SendOverlapped* sendOL;
     RecvOverlapped* recvOL;
-    long count;
     long sendflag;
 
-    // release 여부 파악
-    long releaseFlag;
+    union
+    {
+        struct
+        {
+            long count;
+            long releaseFlag;
+        };
+        int64_t ioRelease;
+    };
 };

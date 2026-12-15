@@ -53,6 +53,8 @@ public:
     T* Alloc();
     bool Free(T* object);
 
+    int64_t getCreateCount() const { return _countCreate; }
+
 private:
     ObjectFreeList(const ObjectFreeList& obj) = delete;
     ObjectFreeList& operator=(const ObjectFreeList& rhs) = delete;
