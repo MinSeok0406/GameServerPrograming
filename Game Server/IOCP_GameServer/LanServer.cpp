@@ -376,10 +376,12 @@ void LanServer::acceptThread()
             break;
         }
 
-        acceptCount++;
+        InterlockedIncrement64((long long*)&acceptCount);
         wchar_t ip[INET_ADDRSTRLEN];
         InetNtop(AF_INET, &clientaddr.sin_addr, ip, INET_ADDRSTRLEN);
         uint16_t port = ntohs(clientaddr.sin_port);
+
+        PRO_SCOPE(L"AcceptProc");
 
         if (!OnConnectionRequest(ip, port))
         {
@@ -423,8 +425,6 @@ void LanServer::acceptThread()
         memset(&(session->recvOL->overlapped), 0, sizeof(session->recvOL->overlapped));
 
         CreateIoCompletionPort((HANDLE)session->socket, hcp, (uint64_t)session, 0);
-
-        InterlockedIncrement(&sessionCount);
 
         InterlockedExchange(&session->releaseFlag, 0);
 
@@ -555,8 +555,6 @@ bool LanServer::releaseSession(Session* session)
     session->socket = INVALID_SOCKET;
 
     OnRelease(session->sessionID);
-
-    InterlockedDecrement(&sessionCount);
 
     AcquireSRWLockExclusive(&indexLock);
     sessionIndex.push(index);

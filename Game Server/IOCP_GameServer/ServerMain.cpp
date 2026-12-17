@@ -54,10 +54,9 @@ private:
 };
 
 Contents server;
+Monitor monitor;
 
 uint32_t WINAPI monitorThread(LPVOID param);
-
-Monitor monitor;
 
 int wmain()
 {
@@ -117,9 +116,9 @@ uint32_t monitorThread(LPVOID param)
         monitor.getNetworkMonitor(recvBytes, sendBytes);
         wprintf(L"recvBytes : %f \t sendBytes : %f\n", recvBytes, sendBytes);
 
-        acceptCountTotal += acceptCount;
-        wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", acceptCount, acceptCountTotal);
-        acceptCount = 0;
+        auto ret = InterlockedExchange64((long long*)&acceptCount, 0);
+        acceptCountTotal += ret;
+        wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", ret, acceptCountTotal);
 
         wprintf(L"\n\n");
     }

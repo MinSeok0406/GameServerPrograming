@@ -78,7 +78,6 @@ private:
     std::stack<uint16_t> sessionIndex;
 
     uint64_t idCounter = 0;
-    long sessionCount = 0;
 
     HANDLE hcp;
     HANDLE hThreads[CLIENT];
