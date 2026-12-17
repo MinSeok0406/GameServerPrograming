@@ -314,6 +314,8 @@
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\in6addr.h",
             "c:\\gameprograming\\game server\\iocp_gameserver\\ringbuffer.h",
             "c:\\gameprograming\\game server\\iocp_gameserver\\serializationbuffer.h",
+            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\um\\mswsock.h",
+            "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\shared\\mswsockdef.h",
             "c:\\gameprograming\\game server\\iocp_gameserver\\objectfreelist.h",
             "c:\\gameprograming\\game server\\iocp_gameserver\\crashdump.h",
             "c:\\program files (x86)\\windows kits\\10\\include\\10.0.26100.0\\ucrt\\process.h",

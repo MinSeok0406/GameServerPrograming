@@ -96,7 +96,6 @@ int RingBuffer::Peek(char* chpDest, int pSize)
 
 void RingBuffer::ClearBuffer()
 {
-	memset(buf, 0, totalSize);
 	size = 0;
 	writePos = &buf[0];
 	readPos = &buf[0];

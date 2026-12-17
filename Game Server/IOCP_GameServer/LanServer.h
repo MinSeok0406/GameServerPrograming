@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <stack>
 #include "protocol.h"
+#include <MSWSock.h>
 #include "SerializationBuffer.h"
 #include "ObjectFreeList.h"
 
@@ -10,6 +11,24 @@ constexpr uint64_t MAX_SESSION = 64 * 1024;
 constexpr uint64_t INDEX_MASK = MAX_SESSION - 1;
 
 constexpr uint32_t ce_PacketPoolInit = 10000;
+
+// ------------------------------------------------------------------
+// [ACCEPTEX] 상수
+// ------------------------------------------------------------------
+// 미리 걸어 둘 AcceptEx 개수
+constexpr int ce_AcceptPostCount = 200;
+
+// listen 소켓을 IOCP 에 연결할 때 쓰는 완료 키
+constexpr uint64_t ce_AcceptKey = (uint64_t)-1;
+constexpr unsigned long ce_AddrLen = sizeof(SOCKADDR_IN) + 16;
+
+// [ACCEPTEX] AcceptEx 요청 하나 = OVERLAPPED + 미리 만든 소켓 + 주소 버퍼
+struct AcceptOverlapped
+{
+    WSAOVERLAPPED   overlapped;
+    SOCKET          sock;
+    char            addrBuf[ce_AddrLen * 2];
+};
 
 class LanServer
 {
@@ -22,6 +41,11 @@ public:
         for (auto i = 0; i < CLIENT; ++i)
         {
             hThreads[i] = NULL;
+        }
+
+        for (auto i = 0; i < ce_AcceptPostCount; ++i)
+        {
+            acceptOLs[i].sock = INVALID_SOCKET;
         }
     }
 
@@ -55,6 +79,14 @@ private:
     void IOCPThread();
     void acceptThread();
 
+    // [ACCEPTEX] AcceptEx 요청 걸기 / 완료 처리 / 세션 세팅
+    bool postAccept(AcceptOverlapped* ao);
+    bool OnAcceptComplete(int GQCSret, LPOVERLAPPED overlapped);
+    bool setupSession(SOCKET client_sock, const SOCKADDR_IN& clientaddr);
+
+    // [ACCEPTEX] listen 소켓과 수락된 소켓에 같은 옵션을 건다
+    bool setSocketOption(SOCKET sock);
+
     bool sendPost(Session* session);
     bool recvPost(Session* session);
 
@@ -83,4 +115,15 @@ private:
     HANDLE hThreads[CLIENT];
 
     ObjectFreeList<SerializationBuffer> packetPool;
+
+    // ------------------------------------------------------------------
+    // [ACCEPTEX] 멤버
+    // ------------------------------------------------------------------
+    bool                        nagle = true;
+    LPFN_ACCEPTEX               fnAcceptEx = nullptr;
+    LPFN_GETACCEPTEXSOCKADDRS   fnGetAddrs = nullptr;
+    AcceptOverlapped            acceptOLs[ce_AcceptPostCount];
+
+    long isShutdown = 0;
+    long pendingAcceptCount = 0; // 걸려 있는 AcceptEx 수 (종료 시 0 이 될 때까지 대기)
 };

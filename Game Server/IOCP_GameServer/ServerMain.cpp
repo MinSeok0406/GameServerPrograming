@@ -9,6 +9,7 @@ using namespace std;
 
 #define SERVERPORT 6000
 
+long sessionCount = 0;
 uint64_t acceptCount = 0;
 uint64_t acceptCountTotal = 0;
 
@@ -27,6 +28,7 @@ public:
 
     void OnAccept(uint64_t sessionID, const wchar_t* ip, uint16_t port) override
     {
+        InterlockedIncrement(&sessionCount);
         SerializationBuffer* packet = allocPacket();
 
         short header = sizeof(int64_t);
@@ -40,7 +42,7 @@ public:
 
     void OnRelease(uint64_t sessionID) override
     {
-        
+        InterlockedDecrement(&sessionCount);
     }
 
     void OnRecv(uint64_t sessionID, SerializationBuffer* packet) override
@@ -119,6 +121,8 @@ uint32_t monitorThread(LPVOID param)
         auto ret = InterlockedExchange64((long long*)&acceptCount, 0);
         acceptCountTotal += ret;
         wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", ret, acceptCountTotal);
+
+        wprintf(L"SessionCount : %ld\n", sessionCount);
 
         wprintf(L"\n\n");
     }
