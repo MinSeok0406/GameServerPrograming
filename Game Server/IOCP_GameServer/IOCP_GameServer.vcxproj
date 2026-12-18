@@ -157,6 +157,8 @@
     <ClInclude Include="CpuUsage.h" />
     <ClInclude Include="CrashDump.h" />
     <ClInclude Include="LanServer.h" />
+    <ClInclude Include="LockFreeQueue.h" />
+    <ClInclude Include="LockFreeStack.h" />
     <ClInclude Include="Monitor.h" />
     <ClInclude Include="NetworkMonitor.h" />
     <ClInclude Include="ObjectFreeList.h" />

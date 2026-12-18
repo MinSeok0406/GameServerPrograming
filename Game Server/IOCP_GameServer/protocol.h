@@ -4,9 +4,10 @@
 #include <Windows.h>
 #include "RingBuffer.h"
 #include "SerializationBuffer.h"
+#include "LockFreeQueue.h"
 
-constexpr int ce_SendArraySize = (1 << 10);
-constexpr int ce_SendArrayMask = ce_SendArraySize - 1;
+// [LF-QUEUE] 송신 대기 패킷이 이만큼 쌓이면 상대가 못 받고 있는 것으로 보고 끊는다.
+constexpr long ce_SendQueueMax = 1024;
 constexpr int ce_MaxWsaBuf = 300;
 
 constexpr int64_t ce_ReleaseFlagOn = (int64_t)1 << 32;
@@ -37,11 +38,7 @@ struct Session
     uint16_t port;
     RingBuffer recvQ { 5000 };
 
-    // 링 버퍼를 대체하는 배열
-    SerializationBuffer* sendArray[ce_SendArraySize];
-    long sendRear;
-    long sendFront;
-    long sendArrayCount;
+    LockFreeQueue<SerializationBuffer*> sendQ;
 
     // WSASend에 걸려있는 패킷
     SerializationBuffer* sendingPackets[ce_MaxWsaBuf];

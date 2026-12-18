@@ -59,6 +59,12 @@
     <ClInclude Include="ObjectFreeList.h">
       <Filter>ObjectFreeList</Filter>
     </ClInclude>
+    <ClInclude Include="LockFreeQueue.h">
+      <Filter>ObjectFreeList</Filter>
+    </ClInclude>
+    <ClInclude Include="LockFreeStack.h">
+      <Filter>ObjectFreeList</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="IOCPCore">

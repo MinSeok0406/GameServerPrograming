@@ -1,9 +1,8 @@
 ﻿#pragma once
-#include <stack>
 #include "protocol.h"
-#include <MSWSock.h>
 #include "SerializationBuffer.h"
 #include "ObjectFreeList.h"
+#include "LockFreeStack.h"
 
 #define CLIENT 6
 
@@ -12,7 +11,7 @@ constexpr uint64_t INDEX_MASK = MAX_SESSION - 1;
 
 constexpr uint32_t ce_PacketPoolInit = 10000;
 
-// ------------------------------------------------------------------
+/*// ------------------------------------------------------------------
 // [ACCEPTEX] 상수
 // ------------------------------------------------------------------
 // 미리 걸어 둘 AcceptEx 개수
@@ -28,25 +27,22 @@ struct AcceptOverlapped
     WSAOVERLAPPED   overlapped;
     SOCKET          sock;
     char            addrBuf[ce_AddrLen * 2];
-};
+};*/
 
 class LanServer
 {
 public:
     LanServer() : listen_sock(NULL), hcp(NULL), packetPool(ce_PacketPoolInit, false)
     {
-        // 세션 배열 초기화
-        InitializeSRWLock(&indexLock);
-
         for (auto i = 0; i < CLIENT; ++i)
         {
             hThreads[i] = NULL;
         }
 
-        for (auto i = 0; i < ce_AcceptPostCount; ++i)
+/*        for (auto i = 0; i < ce_AcceptPostCount; ++i)
         {
             acceptOLs[i].sock = INVALID_SOCKET;
-        }
+        }*/
     }
 
     virtual ~LanServer()
@@ -80,9 +76,9 @@ private:
     void acceptThread();
 
     // [ACCEPTEX] AcceptEx 요청 걸기 / 완료 처리 / 세션 세팅
-    bool postAccept(AcceptOverlapped* ao);
-    bool OnAcceptComplete(int GQCSret, LPOVERLAPPED overlapped);
-    bool setupSession(SOCKET client_sock, const SOCKADDR_IN& clientaddr);
+    //bool postAccept(AcceptOverlapped* ao);
+    //bool OnAcceptComplete(int GQCSret, LPOVERLAPPED overlapped);
+    //bool setupSession(SOCKET client_sock, const SOCKADDR_IN& clientaddr);
 
     // [ACCEPTEX] listen 소켓과 수락된 소켓에 같은 옵션을 건다
     bool setSocketOption(SOCKET sock);
@@ -102,12 +98,13 @@ private:
     bool clearSendPackets(Session* session);
 
     SOCKET listen_sock;
-    SRWLOCK indexLock;
 
+    bool     nagle = true;
     Session* sessions = nullptr;
     uint32_t maxSession = 0;
 
-    std::stack<uint16_t> sessionIndex;
+    //  accept 스레드(pop) 와 워커들(release 에서 push) 이 락 없이 동시에 접근
+    LockFreeStack<uint16_t> sessionIndex;
 
     uint64_t idCounter = 0;
 
@@ -119,11 +116,11 @@ private:
     // ------------------------------------------------------------------
     // [ACCEPTEX] 멤버
     // ------------------------------------------------------------------
-    bool                        nagle = true;
+/*    
     LPFN_ACCEPTEX               fnAcceptEx = nullptr;
     LPFN_GETACCEPTEXSOCKADDRS   fnGetAddrs = nullptr;
     AcceptOverlapped            acceptOLs[ce_AcceptPostCount];
 
     long isShutdown = 0;
-    long pendingAcceptCount = 0; // 걸려 있는 AcceptEx 수 (종료 시 0 이 될 때까지 대기)
+    long pendingAcceptCount = 0; // 걸려 있는 AcceptEx 수 (종료 시 0 이 될 때까지 대기)*/
 };

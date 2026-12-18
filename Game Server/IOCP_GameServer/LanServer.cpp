@@ -31,11 +31,6 @@ bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, u
         session.recvOL = new RecvOverlapped;
         session.recvOL->overlappedType = (uint32_t)TYPE::RECV;
 
-        for (auto j = 0; j < ce_SendArraySize; ++j)
-        {
-            session.sendArray[j] = nullptr;
-        }
-
         for (auto j = 0; j < ce_MaxWsaBuf; ++j)
         {
             session.sendingPackets[j] = nullptr;
@@ -43,9 +38,6 @@ bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, u
 
         session.sessionID = 0;
         session.socket = INVALID_SOCKET;
-        session.sendRear = 0;
-        session.sendFront = 0;
-        session.sendArrayCount = 0;
         session.sendingCount = 0;
         session.sendflag = 0;
 
@@ -107,7 +99,7 @@ bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, u
         return false;
     }
 
-    // ------------------------------------------------------------------
+/*    // ------------------------------------------------------------------
     // [ACCEPTEX] AcceptEx / GetAcceptExSockaddrs 함수 포인터 얻기
     //  Mswsock.lib 를 링크해서 바로 부를 수도 있지만, 그러면 호출마다 내부에서
     //  함수 포인터를 다시 찾는 비용이 든다. 한 번 얻어 두고 쓰는 게 권장 방식.
@@ -146,18 +138,18 @@ bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, u
         {
             return false;
         }
-    }
+    }*/
 
 
     // accept 함수 버전
-/*    HANDLE hThread;
+    HANDLE hThread;
     hThread = (HANDLE)_beginthreadex(NULL, 0, acceptThreadProc, this, 0, NULL);
     if (hThread == NULL)
     {
         return false;
     }
     SetThreadPriority(hThread, THREAD_PRIORITY_HIGHEST);
-    CloseHandle(hThread);*/
+    CloseHandle(hThread);
 
     return true;
 }
@@ -172,14 +164,14 @@ void LanServer::Stop()
     }
 
     // [ACCEPTEX] 완료 통지를 못 받고 남은 AcceptEx 소켓 정리 (Update 대기가 타임아웃 난 경우 대비)
-    for (auto i = 0; i < ce_AcceptPostCount; ++i)
+/*    for (auto i = 0; i < ce_AcceptPostCount; ++i)
     {
         if (acceptOLs[i].sock != INVALID_SOCKET)
         {
             closesocket(acceptOLs[i].sock);
             acceptOLs[i].sock = INVALID_SOCKET;
         }
-    }
+    }*/
 
     if (sessions != nullptr)
     {
@@ -229,7 +221,7 @@ void LanServer::Update()
                 ProfileReset();
                 wprintf(L"[Profile] reset\n");
             }
-            else if (ch == 'q' || ch == 'Q')
+/*            else if (ch == 'q' || ch == 'Q')
             {
                 // ----------------------------------------------------------
                 // [ACCEPTEX] 종료 순서
@@ -253,8 +245,8 @@ void LanServer::Update()
                     PostQueuedCompletionStatus(hcp, 0, 0, NULL);
                 }
                 break;
-            }
-/*            else if (ch == 'q' || ch == 'Q')  // accept 버전
+            }*/
+            else if (ch == 'q' || ch == 'Q')  // accept 버전
             {
                 closesocket(listen_sock);
                 for (auto i = 0; i < CLIENT; ++i)
@@ -262,7 +254,7 @@ void LanServer::Update()
                     PostQueuedCompletionStatus(hcp, 0, 0, NULL);
                 }
                 break;
-            }*/
+            }
         }
 
         Sleep(20);
@@ -294,23 +286,15 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
         return false;
     }
 
-    if (session->sendArrayCount >= ce_SendArraySize)
+    if (session->sendQ.size() >= ce_SendQueueMax)
     {
-        //g_crashDump.Crash();
         freePacket(packet);
         CancelIoEx((HANDLE)session->socket, NULL);
         decrementCount(session);
         return false;
     }
 
-    if (session->sendArray[session->sendRear] != nullptr)
-    {
-        g_crashDump.Crash();
-    }
-
-    session->sendArray[session->sendRear] = packet;
-    session->sendRear = (session->sendRear + 1) & ce_SendArrayMask;
-    InterlockedIncrement(&session->sendArrayCount);
+    session->sendQ.enqueue(packet);
 
     InterlockedIncrement(&session->count);
     PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
@@ -361,10 +345,9 @@ void LanServer::IOCPThread()
 
     while (true)
     {
-        unsigned long transferred;
-        uint64_t key;
-        LPOVERLAPPED overlapped;
-        auto GQCSret = GetQueuedCompletionStatus(hcp, &transferred, &key, &overlapped, INFINITE);
+        unsigned long transferred = 0;
+        LPOVERLAPPED overlapped = nullptr;
+        auto GQCSret = GetQueuedCompletionStatus(hcp, &transferred, (uint64_t*)&session, &overlapped, INFINITE);
         //printf("GQCS ret:%d transferred:%lu ol:%p\n", GQCSret, transferred, overlapped);
 
         if (GQCSret == TRUE && overlapped == NULL)
@@ -374,8 +357,8 @@ void LanServer::IOCPThread()
             break;
         }
 
-        // [ACCEPTEX] GQCS 자체가 실패한 경우 (overlapped 가 NULL 이면 key 와 transferred 를 믿을 수 없음)
-        //  기존 코드는 이때 이전 루프의 session 으로 disconnect/decrementCount 를 해 버렸다.
+        // [FIX] GQCS 자체가 실패한 경우 (overlapped 가 NULL 이면 완료 키와 transferred 를 믿을 수 없음)
+        //  기존에는 이전 루프의 session 으로 disconnect / decrementCount 를 해 버렸다.
         if (overlapped == NULL)
         {
             printf("GQCS failed : %lu\n", GetLastError());
@@ -384,13 +367,11 @@ void LanServer::IOCPThread()
 
         // [ACCEPTEX] AcceptEx 완료 통지. 세션 분기보다 반드시 먼저!
         //  key 가 세션 주소가 아니므로 아래 Session* 캐스팅을 타면 안 된다.
-        if (key == ce_AcceptKey)
+/*        if (key == ce_AcceptKey)
         {
             OnAcceptComplete(GQCSret, overlapped);
             continue;   // 맨 아래 decrementCount(session) 를 타지 않도록
-        }
-
-        Session* session = (Session*)key;
+        }*/
 
         if (overlapped == &g_sendPostOL)
         {
@@ -476,16 +457,12 @@ void LanServer::acceptThread()
             continue;
         }
 
-        AcquireSRWLockExclusive(&indexLock);
-        if (sessionIndex.empty())
+        uint16_t index;
+        if (!sessionIndex.pop(index))
         {
-            ReleaseSRWLockExclusive(&indexLock);
             closesocket(client_sock);
             continue;
         }
-        uint16_t index = sessionIndex.top();
-        sessionIndex.pop();
-        ReleaseSRWLockExclusive(&indexLock);
 
         Session* session = &sessions[index];
 
@@ -502,9 +479,6 @@ void LanServer::acceptThread()
         memcpy(session->ip, ip, sizeof(ip));
         session->port = port;
         session->recvQ.ClearBuffer();
-        session->sendRear = 0;
-        session->sendFront = 0;
-        session->sendArrayCount = 0;
         session->sendingCount = 0;
         session->sendflag = 0;
 
@@ -532,40 +506,40 @@ bool LanServer::sendPost(Session* session)
         if (InterlockedExchange(&(session->sendflag), 1) == 1)
             return false;   // 이미 누가 보내는 중
 
-        if (session->sendArrayCount == 0)
+        if (session->sendQ.size() == 0)
         {
             InterlockedExchange(&(session->sendflag), 0);
 
             // 다른 스레드가 Enqueue하고
             // sendPost에서 튕겼을 수 있으니 한 번 더 확인
-            if (session->sendArrayCount > 0)
+            if (session->sendQ.size() > 0)
+            {
                 continue;
+            }
 
             return false;
         }
         break;
     }
 
-    long cnt = min((int)session->sendArrayCount, ce_MaxWsaBuf);
-
+    long cnt = 0;
     WSABUF wsabufs[ce_MaxWsaBuf];
-    for (long i = 0; i < cnt; ++i)
+    SerializationBuffer* packet = nullptr;
+
+    while (cnt < ce_MaxWsaBuf && session->sendQ.dequeue(packet))
     {
-        SerializationBuffer* packet = session->sendArray[session->sendFront];
-        if (packet == nullptr)
-        {
-            g_crashDump.Crash();
-        }
-
-        session->sendArray[session->sendFront] = nullptr;
-        session->sendFront = (session->sendFront + 1) & ce_SendArrayMask;
-
-        session->sendingPackets[i] = packet;
-        wsabufs[i].buf = packet->getBufferPtr();
-        wsabufs[i].len = packet->getDataSize();
+        session->sendingPackets[cnt] = packet;
+        wsabufs[cnt].buf = packet->getBufferPtr();
+        wsabufs[cnt].len = packet->getDataSize();
+        ++cnt;
     }
+
+    if (cnt == 0)
+    {
+        g_crashDump.Crash();
+    }
+
     session->sendingCount = cnt;
-    InterlockedExchangeAdd(&session->sendArrayCount, -cnt);
 
     memset(&(session->sendOL->overlapped), 0, sizeof(session->sendOL->overlapped));
     InterlockedIncrement(&(session->count));
@@ -643,9 +617,7 @@ bool LanServer::releaseSession(Session* session)
 
     OnRelease(session->sessionID);
 
-    AcquireSRWLockExclusive(&indexLock);
     sessionIndex.push(index);
-    ReleaseSRWLockExclusive(&indexLock);
     return true;
 }
 
@@ -703,18 +675,16 @@ bool LanServer::clearSendPackets(Session* session)
     }
     session->sendingCount = 0;
 
-    while (session->sendArrayCount > 0)
+    SerializationBuffer* packet = nullptr;
+    while (session->sendQ.dequeue(packet))
     {
-        freePacket(session->sendArray[session->sendFront]);
-        session->sendArray[session->sendFront] = nullptr;
-        session->sendFront = (session->sendFront + 1) & ce_SendArrayMask;
-        --session->sendArrayCount;
+        freePacket(packet);
     }
 
     return true;
 }
 
-// ----------------------------------------------------------------------
+/*// ----------------------------------------------------------------------
 // [ACCEPTEX] AcceptEx 요청 걸기
 //  - 연결이 붙을 소켓을 미리 만들어서 넘긴다.
 //  - 받을 데이터 길이(4번째 인자)는 반드시 0
@@ -892,7 +862,7 @@ bool LanServer::setupSession(SOCKET client_sock, const SOCKADDR_IN& clientaddr)
     decrementCount(session);
 
     return true;
-}
+}*/
 
 bool LanServer::setSocketOption(SOCKET sock)
 {
