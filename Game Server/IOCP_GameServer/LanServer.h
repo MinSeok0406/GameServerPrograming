@@ -63,6 +63,9 @@ public:
     SerializationBuffer* allocPacket();
     void freePacket(SerializationBuffer* packet);
 
+    // [TIMEOUT] 모니터 출력용: 지금까지 타임아웃으로 끊은 세션 수
+    long getTimeoutCount() const { return timeoutCount; }
+
     // 컨텐츠에서 재정의하는 함수
     virtual bool OnConnectionRequest(const wchar_t* ip, uint16_t port) = 0;
     virtual void OnAccept(uint64_t sessionID, const wchar_t* ip, uint16_t port) = 0;
@@ -94,6 +97,12 @@ private:
     //  성공했으면 사용 후 반드시 decrementCount 로 놓아야 한다.
     Session* acquireSession(uint64_t sessionID);
 
+    // [DISCONNECT-FLAG] 이미 붙잡은 세션을 끊는다 (플래그 + 걸려 있는 I/O 취소)
+    bool disconnectSession(Session* session);
+
+    // [TIMEOUT] 모든 세션을 돌며 마지막 수신 시각이 오래된 세션을 끊는다 (Update 스레드에서 호출)
+    bool checkTimeout();
+
     // [SESSION-ARRAY] 세션에 남은 패킷을 전부 반납 (releaseSession, Stop 에서 사용)
     bool clearSendPackets(Session* session);
 
@@ -107,6 +116,8 @@ private:
     LockFreeStack<uint16_t> sessionIndex;
 
     uint64_t idCounter = 0;
+
+    long timeoutCount = 0;
 
     HANDLE hcp;
     HANDLE hThreads[CLIENT];

@@ -10,6 +10,12 @@
 constexpr long ce_SendQueueMax = 1024;
 constexpr int ce_MaxWsaBuf = 300;
 
+// [TIMEOUT] 이 시간 동안 아무것도 받지 못하면 서버가 끊는다 (ms)
+constexpr unsigned long ce_RecvTimeoutMs = 30000;
+
+// [TIMEOUT] 타임아웃 검사 주기 (ms)
+constexpr unsigned long ce_TimeoutCheckMs = 1000;
+
 constexpr int64_t ce_ReleaseFlagOn = (int64_t)1 << 32;
 
 enum class TYPE
@@ -57,4 +63,11 @@ struct Session
         };
         int64_t ioRelease;
     };
+
+    // [TIMEOUT] 마지막으로 데이터를 받은 시각 (timeGetTime). recv 완료 때마다 갱신
+    unsigned long lastRecvTime;
+
+    // [DISCONNECT-FLAG] 1 이면 서버가 끊기로 한 세션
+    //  → 새 WSARecv / WSASend 를 걸지 않고, 걸려 있는 I/O 는 취소해서 count 가 0 으로 내려가게 한다.
+    long disconnectFlag;
 };

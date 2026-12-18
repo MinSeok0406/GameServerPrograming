@@ -5,6 +5,8 @@
 #include "CrashDump.h"
 #include "Profile.h"
 
+#pragma comment(lib, "winmm.lib")
+
 CrashDump g_crashDump;
 OVERLAPPED g_sendPostOL;
 
@@ -40,6 +42,8 @@ bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, u
         session.socket = INVALID_SOCKET;
         session.sendingCount = 0;
         session.sendflag = 0;
+        session.lastRecvTime = 0;
+        session.disconnectFlag = 0;
 
         session.ioRelease = ce_ReleaseFlagOn;
     }
@@ -198,8 +202,20 @@ void LanServer::Stop()
 
 void LanServer::Update()
 {
+    unsigned long lastCheckTime = timeGetTime();
+
     while (true)
     {
+        unsigned long now = timeGetTime();
+        if (now - lastCheckTime >= ce_TimeoutCheckMs)
+        {
+            lastCheckTime = now;
+
+            PRO_BEGIN(L"CheckTimeout");
+            checkTimeout();
+            PRO_END(L"CheckTimeout");
+        }
+
         if (_kbhit())
         {
             int ch = _getch();
@@ -220,6 +236,21 @@ void LanServer::Update()
             {
                 ProfileReset();
                 wprintf(L"[Profile] reset\n");
+            }
+            else if (ch == 'd' || ch == 'D')
+            {
+                // 남아 있는 세션 상태 출력 (디버그용, 동기화 없이 읽음)
+                for (uint32_t i = 0; i < maxSession; ++i)
+                {
+                    Session& s = sessions[i];
+                    if (s.releaseFlag == 0)
+                    {
+                        printf("[Alive] idx:%u id:%llu sock:%llu port:%u count:%ld sendflag:%ld sending:%ld sendQ:%ld idle:%lums disc:%ld\n",
+                            i, s.sessionID, (unsigned long long)s.socket, s.port,
+                            s.count, s.sendflag, s.sendingCount, s.sendQ.size(),
+                            timeGetTime() - s.lastRecvTime, s.disconnectFlag);
+                    }
+                }
             }
 /*            else if (ch == 'q' || ch == 'Q')
             {
@@ -261,6 +292,60 @@ void LanServer::Update()
     }
 }
 
+// ----------------------------------------------------------------------
+// [TIMEOUT] 오래 조용한 세션 끊기
+//  - releaseFlag 로 빠르게 거르고, 실제 판단은 붙잡은 뒤에 한다.
+//    (안 붙잡고 읽으면 그 사이 세션이 반납·재사용되어 엉뚱한 세션을 끊을 수 있음)
+//  - now 를 루프 밖에서 한 번만 구하면 안 된다.
+//    그 뒤에 recv 가 와서 lastRecvTime 이 now 보다 커지면 (now - last) 가 음수 → DWORD 로는 아주 큰 값
+//    → 방금 데이터를 받은 세션을 타임아웃으로 끊어 버린다.
+//    그래서 lastRecvTime 을 "먼저" 읽고 그 다음에 현재 시각을 구한다.
+// ----------------------------------------------------------------------
+bool LanServer::checkTimeout()
+{
+    for (uint32_t i = 0; i < maxSession; ++i)
+    {
+        Session* session = &sessions[i];
+        if (session->releaseFlag != 0 || session->disconnectFlag != 0)
+        {
+            continue;
+        }
+
+        session = acquireSession(session->sessionID);
+        if (session == nullptr)
+        {
+            continue;
+        }
+
+        unsigned long last = session->lastRecvTime;
+        unsigned long now = timeGetTime();
+        if (now - last > ce_RecvTimeoutMs)
+        {
+            InterlockedIncrement(&timeoutCount);
+            disconnectSession(session);
+        }
+
+        decrementCount(session);
+    }
+
+    return true;
+}
+
+// ----------------------------------------------------------------------
+// [DISCONNECT-FLAG] 붙잡은 세션 끊기
+//  ① 플래그를 먼저 세우고 (InterlockedExchange = full fence)
+//  ② 걸려 있는 I/O 를 취소한다.
+//  ①과 ② 사이에 다른 워커가 새 I/O 를 걸었다면, 그 워커가 I/O 를 건 "직후" 플래그를 보고 스스로 취소한다.
+// ----------------------------------------------------------------------
+bool LanServer::disconnectSession(Session* session)
+{
+    InterlockedExchange(&session->disconnectFlag, 1);
+    CancelIoEx((HANDLE)session->socket, NULL);
+
+    return true;
+}
+
+
 bool LanServer::disconnect(uint64_t sessionID)
 {
     Session* session = acquireSession(sessionID);
@@ -269,7 +354,7 @@ bool LanServer::disconnect(uint64_t sessionID)
         return false;
     }
 
-    CancelIoEx((HANDLE)session->socket, NULL);
+    disconnectSession(session);
 
     decrementCount(session);
     return true;
@@ -286,10 +371,17 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
         return false;
     }
 
+    if (session->disconnectFlag != 0)
+    {
+        freePacket(packet);
+        decrementCount(session);
+        return false;
+    }
+
     if (session->sendQ.size() >= ce_SendQueueMax)
     {
         freePacket(packet);
-        CancelIoEx((HANDLE)session->socket, NULL);
+        disconnectSession(session);
         decrementCount(session);
         return false;
     }
@@ -381,7 +473,8 @@ void LanServer::IOCPThread()
         {
             // 클라가 RST 보냄 -> 소켓 정리
             // 클라 정상 종료
-            disconnect(session->sessionID);
+            // [DISCONNECT-FLAG] 이 세션은 이미 이 완료로 count 를 잡고 있으므로 acquire 없이 바로 끊는다
+            disconnectSession(session);
             //printf("Client Exit\n");
         }
         else if (&(session->recvOL->overlapped) == overlapped)
@@ -389,23 +482,29 @@ void LanServer::IOCPThread()
             session->recvQ.MoveRear(transferred);
             //printf("[recv] transferred:%lu recvQ use:%d\n", transferred, session->recvQ.GetUseSize());
 
-            SerializationBuffer packet;
-            packet.clear();
-            int useSize = session->recvQ.GetUseSize();
-            if (!packet.reserve(useSize))           // 추가: 직접 쓰기 전에 확보
+            // [TIMEOUT] 데이터를 받았으므로 살아 있는 연결 → 시각 갱신
+            session->lastRecvTime = timeGetTime();
+
+            if (session->disconnectFlag == 0)
             {
-                g_crashDump.Crash();
+                SerializationBuffer packet;
+                packet.clear();
+                int useSize = session->recvQ.GetUseSize();
+                if (!packet.reserve(useSize))           // 추가: 직접 쓰기 전에 확보
+                {
+                    g_crashDump.Crash();
+                }
+
+                auto dequeueRet = session->recvQ.Dequeue(packet.getBufferPtr(), session->recvQ.GetUseSize());
+                packet.moveReadPos(dequeueRet);
+                //printf("[recv] dequeueRet:%d packet size:%d\n", dequeueRet, packet.getDataSize());
+
+                PRO_BEGIN(L"OnRecv");
+                OnRecv(session->sessionID, &packet);
+                PRO_END(L"OnRecv");
+
+                recvPost(session);
             }
-
-            auto dequeueRet = session->recvQ.Dequeue(packet.getBufferPtr(), session->recvQ.GetUseSize());
-            packet.moveReadPos(dequeueRet);
-            //printf("[recv] dequeueRet:%d packet size:%d\n", dequeueRet, packet.getDataSize());
-
-            PRO_BEGIN(L"OnRecv");
-            OnRecv(session->sessionID, &packet);
-            PRO_END(L"OnRecv");
-
-            recvPost(session);
         }
         else if (&(session->sendOL->overlapped) == overlapped)
         {
@@ -487,6 +586,8 @@ void LanServer::acceptThread()
         session->recvQ.ClearBuffer();
         session->sendingCount = 0;
         session->sendflag = 0;
+        session->lastRecvTime = timeGetTime();
+        session->disconnectFlag = 0;
 
         memset(&(session->sendOL->overlapped), 0, sizeof(session->sendOL->overlapped));
         memset(&(session->recvOL->overlapped), 0, sizeof(session->recvOL->overlapped));
@@ -511,6 +612,11 @@ bool LanServer::sendPost(Session* session)
     {
         if (InterlockedExchange(&(session->sendflag), 1) == 1)
             return false;   // 이미 누가 보내는 중
+
+        if (session->disconnectFlag != 0)
+        {
+            return false;
+        }
 
         if (session->sendQ.size() == 0)
         {
@@ -563,14 +669,22 @@ bool LanServer::sendPost(Session* session)
             return false;
         }
     }
-    //printf("count : %d\n", session->count);
-    //printf("sendRet : %d\n", sendRet);
+    
+    if (session->disconnectFlag != 0)
+    {
+        CancelIoEx((HANDLE)session->socket, &(session->sendOL->overlapped));
+    }
 
     return true;
 }
 
 bool LanServer::recvPost(Session* session)
 {
+    if (session->disconnectFlag != 0)
+    {
+        return false;
+    }
+
     memset(&(session->recvOL->overlapped), 0, sizeof(session->recvOL->overlapped));
     WSABUF recvWsaBuf;
     recvWsaBuf.buf = session->recvQ.GetRearBufferPtr();
@@ -593,13 +707,16 @@ bool LanServer::recvPost(Session* session)
     {
         if (WSAGetLastError() != WSA_IO_PENDING)
         {
-            disconnect(session->sessionID);
+            disconnectSession(session);
             decrementCount(session);
             return false;
         }
     }
-    //printf("count : %d\n", session->count);
-    //printf("recvRet : %d\n", recvRet);
+    
+    if (session->disconnectFlag != 0)
+    {
+        CancelIoEx((HANDLE)session->socket, &(session->recvOL->overlapped));
+    }
 
     return true;
 }
