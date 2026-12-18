@@ -1,6 +1,9 @@
 ﻿#include "SerializationBuffer.h"
 #include <cstdlib>
 #include <cstring>
+#include "CrashDump.h"
+
+extern CrashDump g_crashDump;
 
 SerializationBuffer::SerializationBuffer()
 {
@@ -10,6 +13,10 @@ SerializationBuffer::SerializationBuffer()
 	_headersize = 0;
 	_resetsize = 0;
 	_buffer = (char*)malloc(_buffersize);
+	if (_buffer == nullptr)
+	{
+		g_crashDump.Crash();	// [FIX] 할당 실패 확인
+	}
 }
 
 SerializationBuffer::SerializationBuffer(int buffersize)
@@ -20,6 +27,10 @@ SerializationBuffer::SerializationBuffer(int buffersize)
 	_headersize = 0;
 	_resetsize = 0;
 	_buffer = (char*)malloc(_buffersize);
+	if (_buffer == nullptr)
+	{
+		g_crashDump.Crash();	// [FIX] 할당 실패 확인
+	}
 }
 
 SerializationBuffer::~SerializationBuffer()
@@ -33,6 +44,78 @@ void SerializationBuffer::clear()
 	_readpos = 0;
 	_headersize = 0;
 	_resetsize = 0;
+
+	// [GROW] 풀에서 재사용되는 패킷이 큰 버퍼를 계속 들고 있지 않도록 기본 크기로 되돌린다.
+	//  큰 패킷이 자주 오는 컨텐츠라면 이 부분을 빼서 재할당을 줄이는 것도 방법.
+	if (_buffersize > (unsigned int)PACKET::BUFFER_DEFAULT)
+	{
+		char* p = (char*)realloc(_buffer, (size_t)PACKET::BUFFER_DEFAULT);
+		if (p != nullptr)	// 줄이기 실패는 큰 버퍼를 그대로 쓰면 되므로 무시
+		{
+			_buffer = p;
+			_buffersize = (unsigned int)PACKET::BUFFER_DEFAULT;
+		}
+	}
+}
+
+// ----------------------------------------------------------------------
+// [GROW] 데이터 뒤쪽에 size 바이트를 쓸 공간을 확보한다.
+//  ① 이미 충분하면 끝
+//  ② 앞쪽에 읽고 지나간 공간(_readpos)이 있어서 당기면 들어가면 memmove 로 해결 (realloc 없음)
+//  ③ 그래도 모자라면 2배씩 늘린 크기로 realloc. 결과는 반드시 _buffer 에 대입
+// ----------------------------------------------------------------------
+bool SerializationBuffer::reserve(int size)
+{
+	if (size <= 0)
+	{
+		return true;
+	}
+
+	unsigned long long need = (unsigned long long)_readpos + _usesize + (unsigned int)size;
+
+	// ①
+	if (need <= _buffersize)
+	{
+		return true;
+	}
+
+	// ② 헤더 위치(_headersize, _resetsize)는 _readpos 기준 상대값이라 당겨도 그대로 유효하다.
+	if (_readpos > 0 && (unsigned long long)_usesize + (unsigned int)size <= _buffersize)
+	{
+		memmove(_buffer, _buffer + _readpos, _usesize);
+		_readpos = 0;
+		return true;
+	}
+
+	// ③
+	unsigned long long dataNeed = (unsigned long long)_usesize + (unsigned int)size;
+	unsigned long long newSize = _buffersize;
+	while (newSize < dataNeed)
+	{
+		newSize *= 2;
+	}
+
+	if (newSize > (unsigned long long)PACKET::BUFFER_MAX)
+	{
+		return false;
+	}
+
+	// 읽고 지나간 앞부분은 버리고 데이터만 앞으로 당긴 뒤 늘린다 (옮길 양 최소화)
+	if (_readpos > 0)
+	{
+		memmove(_buffer, _buffer + _readpos, _usesize);
+		_readpos = 0;
+	}
+
+	char* p = (char*)realloc(_buffer, (size_t)newSize);
+	if (p == nullptr)
+	{
+		return false;	// 실패해도 기존 _buffer 는 그대로 유효
+	}
+
+	_buffer = p;					// [GROW] 기존 코드는 이 대입이 없었다
+	_buffersize = (unsigned int)newSize;
+	return true;
 }
 
 int SerializationBuffer::moveWritePos(int size)
@@ -46,20 +129,21 @@ int SerializationBuffer::moveWritePos(int size)
 	_readpos += size;
 	_usesize -= size;
 
+	// [GROW] 다 읽었으면 처음으로 되돌려서 다음 쓰기 공간을 최대로
+	if (_usesize == 0)
+	{
+		_readpos = 0;
+	}
+
 	return decommitSize;
 }
 
 int SerializationBuffer::moveReadPos(int size)
 {
-	int remainSize = _buffersize - _usesize;
-	if (size >= remainSize)
+	if (size < 0 || (unsigned int)size >(unsigned int)getFreeSize())
 	{
-		_buffersize *= 2;
-		int* reallocRet = (int*)realloc(_buffer, _buffersize);
-		if (reallocRet == nullptr)
-		{
-			// 실패 로그
-		}
+		g_crashDump.Crash();
+		return 0;
 	}
 
 	int commitSize = size;
@@ -83,18 +167,13 @@ int SerializationBuffer::getData(char* dest, int size)
 
 int SerializationBuffer::putData(char* src, int size)
 {
-	int remainSize = _buffersize - _usesize;
-	if (size >= remainSize)
+	if (!reserve(size))
 	{
-		_buffersize *= 2;
-		int* reallocRet = (int*)realloc(_buffer, _buffersize);
-		if (reallocRet == nullptr)
-		{
-			// 실패 로그
-		}
+		g_crashDump.Crash();	// BUFFER_MAX 초과 또는 메모리 부족
+		return 0;
 	}
 
-	memcpy(_buffer + _readpos + _usesize, src, size);
+	memcpy(getFreePtr(), src, size);
 	moveReadPos(size);
 
 	return 0;
@@ -102,6 +181,12 @@ int SerializationBuffer::putData(char* src, int size)
 
 bool SerializationBuffer::setHeaderSize(int size)
 {
+	if (!reserve(size))
+	{
+		g_crashDump.Crash();
+		return false;
+	}
+
 	_headersize = _usesize;
 	_usesize += size;
 
@@ -121,25 +206,6 @@ bool SerializationBuffer::posReset()
 	_usesize = _resetsize;
 
 	return true;
-}
-
-SerializationBuffer& SerializationBuffer::operator=(SerializationBuffer& packet)
-{
-	if (this == &packet)
-	{
-		return *this;
-	}
-
-	this->_buffersize = packet._buffersize;
-	this->_usesize = packet._usesize;
-
-	if (this->_buffer != nullptr)
-	{
-		free(this->_buffer);
-	}
-	this->_buffer = (char*)malloc(_buffersize);
-	memcpy(this->_buffer, packet._buffer, _buffersize);
-	return *this;
 }
 
 SerializationBuffer& SerializationBuffer::operator<<(unsigned char value)

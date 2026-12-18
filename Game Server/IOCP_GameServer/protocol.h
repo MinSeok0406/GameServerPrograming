@@ -36,7 +36,7 @@ struct Session
     SOCKET socket;
     wchar_t ip[INET_ADDRSTRLEN];
     uint16_t port;
-    RingBuffer recvQ { 5000 };
+    RingBuffer recvQ { 4 * 1024 };
 
     LockFreeQueue<SerializationBuffer*> sendQ;
 

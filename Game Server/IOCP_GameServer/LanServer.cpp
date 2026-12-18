@@ -391,6 +391,12 @@ void LanServer::IOCPThread()
 
             SerializationBuffer packet;
             packet.clear();
+            int useSize = session->recvQ.GetUseSize();
+            if (!packet.reserve(useSize))           // 추가: 직접 쓰기 전에 확보
+            {
+                g_crashDump.Crash();
+            }
+
             auto dequeueRet = session->recvQ.Dequeue(packet.getBufferPtr(), session->recvQ.GetUseSize());
             packet.moveReadPos(dequeueRet);
             //printf("[recv] dequeueRet:%d packet size:%d\n", dequeueRet, packet.getDataSize());
