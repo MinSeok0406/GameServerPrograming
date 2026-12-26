@@ -117,7 +117,7 @@ private:
     static uint64_t pack(Node* node, uint64_t cnt) { return (cnt << ce_cntShift) | (uint64_t)node; }
 
     // 같은 T의 모든 큐가 공유
-    static ObjectFreeList<Node>& pool() { static ObjectFreeList<Node> p; return p; }
+    static TlsObjectFreeList<Node>& pool() { static TlsObjectFreeList<Node> p; return p; }
     static HazardRecord* hazards() { static HazardRecord h[LFQ_MAX_THREAD] = {}; return h; }
     static RetireList& retired() { thread_local RetireList list; return list; }
 

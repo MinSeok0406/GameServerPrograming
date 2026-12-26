@@ -92,5 +92,5 @@ private:
 
     alignas(64) uint64_t    _top;
     alignas(64) long        _size;
-    ObjectFreeList<Node>    _pool;
+    TlsObjectFreeList<Node>    _pool;
 };

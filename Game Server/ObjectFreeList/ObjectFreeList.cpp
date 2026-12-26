@@ -74,4 +74,6 @@ uint64_t getObjectSize(unsigned __int64 objectsize)
     {
         return (unsigned __int64)OBJECTSIZE::MB1;
     }
+
+    return 0;
 }

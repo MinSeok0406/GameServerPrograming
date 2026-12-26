@@ -66,10 +66,6 @@ bool netStartUp()
 		return false;
 	}
 
-	int newSize = 0;
-	setsockopt(g_listenSocket, SOL_SOCKET, SO_SNDBUF, (const char*)&newSize, sizeof(newSize));
-	setsockopt(g_listenSocket, SOL_SOCKET, SO_RCVBUF, (const char*)&newSize, sizeof(newSize));
-
 	SOCKADDR_IN serveraddr;
 	memset(&serveraddr, 0, sizeof(serveraddr));
 	serveraddr.sin_family = AF_INET;
@@ -188,6 +184,9 @@ bool netIOProcess()
 			sessionCount = 0;
 			FD_ZERO(&rset);
 			FD_ZERO(&wset);
+
+			// 네트워크 한 바퀴가 40ms 를 넘어도 프레임이 밀리지 않도록 묶음마다 확인
+			Update();
 		}
 	}
 
@@ -220,6 +219,7 @@ bool fdisconnect(st_SESSION* session, int reason)
 	}
 
 	session->_bDisconnect = true;
+	session->_disconnectReason = reason;
 	++g_serverMonitor._totalDisconnect[reason];
 	g_disconnectList.push_back(session);
 
@@ -315,10 +315,16 @@ bool netProc_Accept()
 		SOCKET clientSocket = accept(g_listenSocket, (SOCKADDR*)&clientaddr, &addrlen);
 		if (clientSocket == INVALID_SOCKET)
 		{
-			if (WSAGetLastError() != WSAEWOULDBLOCK)
+			auto err = WSAGetLastError();
+			if (err == WSAEWOULDBLOCK)
 			{
-				_LOG(dfLOG_LEVEL_ERROR, L"accept : %d", WSAGetLastError());
+				break;
 			}
+			if (err == WSAECONNRESET)
+			{
+				continue;
+			}
+			_LOG(dfLOG_LEVEL_ERROR, L"accept : %d", err);
 			break;
 		}
 
@@ -456,6 +462,7 @@ st_SESSION* fcreateSession(SOCKET clientSocket, SOCKADDR_IN* clientaddr)
 	session->_port = ntohs(clientaddr->sin_port);
 	session->_dwLastRecvTime = timeGetTime();
 	session->_bDisconnect = false;
+	session->_disconnectReason = dfDISCONNECT_CLOSED;
 
 	g_acceptList.push_back(session);
 

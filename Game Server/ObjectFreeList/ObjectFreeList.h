@@ -9,24 +9,24 @@
 
 enum class OBJECTSIZE
 {
-    B8 =        8,
-    B16 =       16,
-    B32 =       32,
-    B64 =       64,
-    B128 =      128,
-    B256 =      256,
-    B512 =      512,
-    KB1 =       1024,
-    KB2 =       2 * 1024,
-    KB4 =       4 * 1024,
-    KB8 =       8 * 1024,
-    KB16 =      16 * 1024,
-    KB32 =      32 * 1024,
-    KB64 =      64 * 1024,
-    KB128 =     128 * 1024,
-    KB256 =     256 * 1024,
-    KB512 =     512 * 1024,
-    MB1 =       1024 * 1024
+    B8 = 8,
+    B16 = 16,
+    B32 = 32,
+    B64 = 64,
+    B128 = 128,
+    B256 = 256,
+    B512 = 512,
+    KB1 = 1024,
+    KB2 = 2 * 1024,
+    KB4 = 4 * 1024,
+    KB8 = 8 * 1024,
+    KB16 = 16 * 1024,
+    KB32 = 32 * 1024,
+    KB64 = 64 * 1024,
+    KB128 = 128 * 1024,
+    KB256 = 256 * 1024,
+    KB512 = 512 * 1024,
+    MB1 = 1024 * 1024
 };
 
 uint64_t getObjectSize(unsigned __int64 objectsize);
@@ -43,12 +43,14 @@ class ObjectFreeList
 {
 public:
 
-    ObjectFreeList() { }
+    ObjectFreeList() {}
     ObjectFreeList(uint32_t objectCount, bool isPlacementNew);
     virtual ~ObjectFreeList();
 
     T* Alloc();
     bool Free(T* object);
+
+    int64_t getCreateCount() const { return _countCreate; }
 
 private:
     ObjectFreeList(const ObjectFreeList& obj) = delete;
@@ -61,22 +63,22 @@ private:
         uint64_t    cookie_front;
         T           data;
         uint64_t    cookie_end;
-        Node*       next;         // 프리리스트 링크 (침투형)
+        Node* next;         // 프리리스트 링크 (침투형)
         long        isUse;         // 1: 사용 중, 0: 풀에 있음
     };
 
     static constexpr uint64_t   ce_addrMask = 0x00007FFF'FFFFFFFFull;
     static constexpr int        ce_cntShift = 47;
 
-    static Node*    toNode(uint64_t packed)         { return (Node*)(packed & ce_addrMask); }
-    static uint64_t getCnt(uint64_t packed)         { return packed >> ce_cntShift; }
-    static uint64_t pack(Node* node, uint64_t cnt)  { return (cnt << ce_cntShift) | (uint64_t)node; }
+    static Node* toNode(uint64_t packed) { return (Node*)(packed & ce_addrMask); }
+    static uint64_t getCnt(uint64_t packed) { return packed >> ce_cntShift; }
+    static uint64_t pack(Node* node, uint64_t cnt) { return (cnt << ce_cntShift) | (uint64_t)node; }
 
     // 힙에서 새 노드 할당 (풀이 비었을 때만)
-    Node*   createNode();
+    Node* createNode();
 
     // 프리리스트 pop, 비었으면 nullptr
-    Node*   popFree();
+    Node* popFree();
 
     // 프리리스트 push
     void    pushFree(Node* node);
@@ -128,6 +130,7 @@ ObjectFreeList<T>::~ObjectFreeList()
     if (freeCount != _countCreate)
     {
         // 메모리 누수
+        OutputDebugStringW(L"[ObjectFreeList] leak detected\n");
     }
 }
 
@@ -188,7 +191,7 @@ bool ObjectFreeList<T>::Free(T* object)
     {
         node->data.~T();
     }
-    
+
     pushFree(node);
     return true;
 }

@@ -122,7 +122,7 @@ private:
     HANDLE hcp;
     HANDLE hThreads[CLIENT];
 
-    ObjectFreeList<SerializationBuffer> packetPool;
+    TlsObjectFreeList<SerializationBuffer> packetPool;
 
     // ------------------------------------------------------------------
     // [ACCEPTEX] 멤버

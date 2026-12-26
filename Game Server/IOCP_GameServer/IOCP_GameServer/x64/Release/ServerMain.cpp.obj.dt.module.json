@@ -3,7 +3,7 @@
     "revision": 0,
     "rules": [
         {
-            "primary-output": "IOCP_GameServer\\x64\\Release\\ServerMain.obj",
+            "primary-output": "IOCP_GameServer\\x64\\Release\\ServerMain.cpp.obj.dt.obj",
             "outputs": [
                 "IOCP_GameServer\\x64\\Release\\ServerMain.cpp.obj.dt.module.json",
                 "IOCP_GameServer\\x64\\Release\\ServerMain.cpp.obj.dt.d.json"
