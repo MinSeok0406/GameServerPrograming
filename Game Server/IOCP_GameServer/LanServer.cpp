@@ -146,50 +146,80 @@ bool LanServer::Start(uint16_t port, unsigned long workerThread, bool isNagle, u
 
 
     // accept 함수 버전
-    HANDLE hThread;
-    hThread = (HANDLE)_beginthreadex(NULL, 0, acceptThreadProc, this, 0, NULL);
-    if (hThread == NULL)
+    hAcceptThread = (HANDLE)_beginthreadex(NULL, 0, acceptThreadProc, this, 0, NULL);
+    if (hAcceptThread == NULL)
     {
         return false;
     }
-    SetThreadPriority(hThread, THREAD_PRIORITY_HIGHEST);
-    CloseHandle(hThread);
+    SetThreadPriority(hAcceptThread, THREAD_PRIORITY_HIGHEST);
 
     return true;
 }
 
 void LanServer::Stop()
 {
-    WaitForMultipleObjects(CLIENT, hThreads, TRUE, INFINITE);
+    // [STOP] ① 새 접속 막기
+    closesocket(listen_sock);
+    if (hAcceptThread != NULL)
+    {
+        WaitForSingleObject(hAcceptThread, INFINITE);
+        CloseHandle(hAcceptThread);
+        hAcceptThread = NULL;
+    }
+    listen_sock = INVALID_SOCKET;
+
+    // [STOP] ② 모든 세션 끊기 (걸려 있는 I/O 취소)
+    for (uint32_t i = 0; i < maxSession; ++i)
+    {
+        if (sessions[i].releaseFlag == 0)
+        {
+            disconnect(sessions[i].sessionID);
+        }
+    }
+
+    // [STOP] ③ 모든 세션이 release 될 때까지 대기
+    const unsigned long startTime = timeGetTime();
+    for (uint32_t i = 0; i < maxSession; ++i)
+    {
+        while (sessions[i].releaseFlag == 0)
+        {
+            if (timeGetTime() - startTime > ce_StopWaitMs)
+            {
+                printf("[Stop] not released idx:%u id:%llu count:%ld\n", i, sessions[i].sessionID, sessions[i].count);
+                g_crashDump.Crash();
+            }
+            Sleep(1);
+        }
+    }
+
+    // [STOP] ④ 워커 종료 (전에는 Update 의 'q' 에서 제일 먼저 하던 일)
+    for (auto i = 0; i < CLIENT; ++i)
+    {
+        if (hThreads[i] != NULL)
+        {
+            PostQueuedCompletionStatus(hcp, 0, 0, NULL);
+        }
+    }
 
     for (auto i = 0; i < CLIENT; ++i)
     {
-        CloseHandle(hThreads[i]);
+        if (hThreads[i] != NULL)
+        {
+            WaitForSingleObject(hThreads[i], INFINITE);
+            CloseHandle(hThreads[i]);
+            hThreads[i] = NULL;
+        }
     }
 
-    // [ACCEPTEX] 완료 통지를 못 받고 남은 AcceptEx 소켓 정리 (Update 대기가 타임아웃 난 경우 대비)
-/*    for (auto i = 0; i < ce_AcceptPostCount; ++i)
-    {
-        if (acceptOLs[i].sock != INVALID_SOCKET)
-        {
-            closesocket(acceptOLs[i].sock);
-            acceptOLs[i].sock = INVALID_SOCKET;
-        }
-    }*/
+    // TODO : DB 저장 기다리기 (모든 세션의 OnRelease 끝난 시점)
 
+    // [STOP] ⑤ 메모리 해제
     if (sessions != nullptr)
     {
         for (uint32_t i = 0; i < maxSession; ++i)
         {
-            Session& session = sessions[i];
-            if (session.releaseFlag == 0)
-            {
-                closesocket(session.socket);
-                clearSendPackets(&session);
-            }
-
-            delete session.sendOL;
-            delete session.recvOL;
+            delete sessions[i].sendOL;
+            delete sessions[i].recvOL;
         }
 
         delete[] sessions;
@@ -279,11 +309,6 @@ void LanServer::Update()
             }*/
             else if (ch == 'q' || ch == 'Q')  // accept 버전
             {
-                closesocket(listen_sock);
-                for (auto i = 0; i < CLIENT; ++i)
-                {
-                    PostQueuedCompletionStatus(hcp, 0, 0, NULL);
-                }
                 break;
             }
         }

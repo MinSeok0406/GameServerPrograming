@@ -11,6 +11,9 @@ constexpr uint64_t INDEX_MASK = MAX_SESSION - 1;
 
 constexpr uint32_t ce_PacketPoolInit = 10000;
 
+// [STOP] 모든 세션이 release 될 때까지 기다리는 최대 시간 (ms)
+constexpr unsigned long ce_StopWaitMs = 10000;
+
 /*// ------------------------------------------------------------------
 // [ACCEPTEX] 상수
 // ------------------------------------------------------------------
@@ -32,7 +35,7 @@ struct AcceptOverlapped
 class LanServer
 {
 public:
-    LanServer() : listen_sock(NULL), hcp(NULL), packetPool(ce_PacketPoolInit, false)
+    LanServer() : listen_sock(NULL), hcp(NULL), packetPool(ce_PacketPoolInit, false), hAcceptThread(NULL)
     {
         for (auto i = 0; i < CLIENT; ++i)
         {
@@ -120,6 +123,7 @@ private:
     long timeoutCount = 0;
 
     HANDLE hcp;
+    HANDLE hAcceptThread;
     HANDLE hThreads[CLIENT];
 
     TlsObjectFreeList<SerializationBuffer> packetPool;
