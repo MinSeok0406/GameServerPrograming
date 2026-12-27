@@ -1,0 +1,98 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="ServerMain.cpp" />
+    <ClCompile Include="LanServer.cpp">
+      <Filter>IOCPCore</Filter>
+    </ClCompile>
+    <ClCompile Include="RingBuffer.cpp">
+      <Filter>Buffer</Filter>
+    </ClCompile>
+    <ClCompile Include="SerializationBuffer.cpp">
+      <Filter>Buffer</Filter>
+    </ClCompile>
+    <ClCompile Include="CrashDump.cpp">
+      <Filter>CrashDump</Filter>
+    </ClCompile>
+    <ClCompile Include="CpuUsage.cpp">
+      <Filter>CPU_Using</Filter>
+    </ClCompile>
+    <ClCompile Include="Monitor.cpp">
+      <Filter>Monitoring</Filter>
+    </ClCompile>
+    <ClCompile Include="NetworkMonitor.cpp">
+      <Filter>Monitoring</Filter>
+    </ClCompile>
+    <ClCompile Include="Profile.cpp">
+      <Filter>Profiler</Filter>
+    </ClCompile>
+    <ClCompile Include="ObjectFreeList.cpp">
+      <Filter>ObjectFreeList</Filter>
+    </ClCompile>
+    <ClCompile Include="ChatServer.cpp">
+      <Filter>IOCPCore</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="protocol.h" />
+    <ClInclude Include="LanServer.h">
+      <Filter>IOCPCore</Filter>
+    </ClInclude>
+    <ClInclude Include="RingBuffer.h">
+      <Filter>Buffer</Filter>
+    </ClInclude>
+    <ClInclude Include="SerializationBuffer.h">
+      <Filter>Buffer</Filter>
+    </ClInclude>
+    <ClInclude Include="CrashDump.h">
+      <Filter>CrashDump</Filter>
+    </ClInclude>
+    <ClInclude Include="CpuUsage.h">
+      <Filter>CPU_Using</Filter>
+    </ClInclude>
+    <ClInclude Include="Monitor.h">
+      <Filter>Monitoring</Filter>
+    </ClInclude>
+    <ClInclude Include="NetworkMonitor.h">
+      <Filter>Monitoring</Filter>
+    </ClInclude>
+    <ClInclude Include="Profile.h">
+      <Filter>Profiler</Filter>
+    </ClInclude>
+    <ClInclude Include="ObjectFreeList.h">
+      <Filter>ObjectFreeList</Filter>
+    </ClInclude>
+    <ClInclude Include="LockFreeQueue.h">
+      <Filter>ObjectFreeList</Filter>
+    </ClInclude>
+    <ClInclude Include="LockFreeStack.h">
+      <Filter>ObjectFreeList</Filter>
+    </ClInclude>
+    <ClInclude Include="ChatServer.h">
+      <Filter>IOCPCore</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="IOCPCore">
+      <UniqueIdentifier>{4f9360ea-a259-41bd-931c-b256f17e43fb}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Buffer">
+      <UniqueIdentifier>{0aed193e-4f2b-46fb-aaad-4229ba121dd9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="CrashDump">
+      <UniqueIdentifier>{1fe2c607-fa42-459c-bdc0-ea29fdd907be}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="CPU_Using">
+      <UniqueIdentifier>{a13c55e6-38ef-440c-be6c-83eeac8c261e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Monitoring">
+      <UniqueIdentifier>{db262949-cda3-446b-9d45-80ddb7f26a47}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Profiler">
+      <UniqueIdentifier>{2f9c88b0-75e4-4889-aa0c-6e589d8c4019}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ObjectFreeList">
+      <UniqueIdentifier>{a1750a73-a7a6-44fb-b45c-a6b91248cbac}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

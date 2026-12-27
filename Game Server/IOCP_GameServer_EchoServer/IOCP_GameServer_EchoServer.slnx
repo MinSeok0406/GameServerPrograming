@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="IOCP_GameServer.vcxproj" Id="4e1842a3-d237-44bc-872b-b93e01022259" />
+</Solution>
