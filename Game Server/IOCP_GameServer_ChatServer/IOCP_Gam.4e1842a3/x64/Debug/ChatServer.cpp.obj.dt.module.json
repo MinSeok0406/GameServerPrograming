@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "IOCP_Gam.4e1842a3\\x64\\Debug\\ChatServer.cpp.obj.dt.obj",
+            "outputs": [
+                "IOCP_Gam.4e1842a3\\x64\\Debug\\ChatServer.cpp.obj.dt.module.json",
+                "IOCP_Gam.4e1842a3\\x64\\Debug\\ChatServer.cpp.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}

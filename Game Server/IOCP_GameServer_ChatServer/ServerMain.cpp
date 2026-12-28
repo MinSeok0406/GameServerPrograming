@@ -1,4 +1,4 @@
-﻿#include "LanServer.h"
+﻿#include "ChatServer.h"
 #include "Monitor.h"
 #include <iostream>
 #include <process.h>
@@ -9,59 +9,14 @@ using namespace std;
 
 #define SERVERPORT 6000
 
-long sessionCount = 0;
-uint64_t acceptCount = 0;
-uint64_t acceptCountTotal = 0;
-
-class Contents : public LanServer
-{
-public:
-    Contents() = default;
-    ~Contents() = default;
-
-    // LanServer을(를) 통해 상속됨
-    bool OnConnectionRequest(const wchar_t* ip, uint16_t port) override
-    {
-
-        return true;
-    }
-
-    void OnAccept(uint64_t sessionID, const wchar_t* ip, uint16_t port) override
-    {
-        InterlockedIncrement(&sessionCount);
-        SerializationBuffer* packet = allocPacket();
-
-        short header = sizeof(int64_t);
-        int64_t data = 0x7fffffffffffffff;
-
-        *packet << header;
-        *packet << data;
-
-        sendPacket(sessionID, packet);
-    }
-
-    void OnRelease(uint64_t sessionID) override
-    {
-        InterlockedDecrement(&sessionCount);
-    }
-
-    void OnRecv(uint64_t sessionID, SerializationBuffer* packet) override
-    {
-        SerializationBuffer* echo = allocPacket();
-        echo->putData(packet->getBufferPtr(), packet->getDataSize());
-        sendPacket(sessionID, echo);
-    }
-
-private:
-};
-
-Contents server;
+ChatServer server;
 Monitor monitor;
 
 uint32_t WINAPI monitorThread(LPVOID param);
 
 int wmain()
 {
+    setlocale(LC_ALL, "");
     timeBeginPeriod(1);
 
     SYSTEM_INFO si;
@@ -72,6 +27,7 @@ int wmain()
 
     HANDLE hThread;
     hThread = (HANDLE)_beginthreadex(NULL, 0, monitorThread, NULL, 0, NULL);
+    CloseHandle(hThread);
 
     if (!server.Start(SERVERPORT, 6, true, si.dwNumberOfProcessors, 20000))
     {
@@ -80,7 +36,6 @@ int wmain()
 
     server.Update();
     server.Stop();
-    CloseHandle(hThread);
 
     return 0;
 }
@@ -118,11 +73,11 @@ uint32_t monitorThread(LPVOID param)
         monitor.getNetworkMonitor(recvBytes, sendBytes);
         wprintf(L"recvBytes : %f \t sendBytes : %f\n", recvBytes, sendBytes);
 
-        auto ret = InterlockedExchange64((long long*)&acceptCount, 0);
-        acceptCountTotal += ret;
-        wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", ret, acceptCountTotal);
+        auto ret = InterlockedExchange64((long long*)&server.acceptCount, 0);
+        server.acceptCountTotal += ret;
+        wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", ret, server.acceptCountTotal);
 
-        wprintf(L"SessionCount : %ld\n", sessionCount);
+        wprintf(L"ConnectCount : %ld\n", server.connectCount);
 
         wprintf(L"\n\n");
     }

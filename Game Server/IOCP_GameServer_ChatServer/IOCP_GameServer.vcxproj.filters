@@ -71,6 +71,7 @@
     <ClInclude Include="ChatServer.h">
       <Filter>IOCPCore</Filter>
     </ClInclude>
+    <ClInclude Include="ChatProtocol.h" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="IOCPCore">

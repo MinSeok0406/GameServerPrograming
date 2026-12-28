@@ -12,10 +12,10 @@ public:
 	SerializationBuffer(int buffersize);
 	virtual ~SerializationBuffer();
 
-	void clear();												// 패킷 청소.
-	int getBufferSize() { return _buffersize; }					// 버퍼 사이즈 얻기.
-	int getDataSize() { return _usesize; }						// 현재 사용중인 사이즈 얻기.
-	int getFreeSize() { return _buffersize - _readpos - _usesize; }
+	void clear();													// 패킷 청소.
+	int getBufferSize() { return _buffersize; }						// 버퍼 사이즈 얻기.
+	int getDataSize() { return _usesize; }							// 현재 사용중인 사이즈 얻기.
+	int getFreeSize() { return _buffersize - _readpos - _usesize; }	
 
 	char* getBufferPtr() { return _buffer; }					// 버퍼 포인터 얻기.
 	char* getDataPtr() { return _buffer + _readpos; }			// [GROW] 데이터가 시작되는 위치 (WSASend, 에코 복사에 사용)

@@ -31,10 +31,7 @@ public:
         InterlockedIncrement(&sessionCount);
         SerializationBuffer* packet = allocPacket();
 
-        short header = sizeof(int64_t);
         int64_t data = 0x7fffffffffffffff;
-
-        *packet << header;
         *packet << data;
 
         sendPacket(sessionID, packet);

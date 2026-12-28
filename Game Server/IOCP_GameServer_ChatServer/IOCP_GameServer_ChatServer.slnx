@@ -3,5 +3,6 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
+  <Project Path="../ChatClient/ChatClient.vcxproj" Id="dcbb15b5-a76e-44d2-be78-820a5f25194b" />
   <Project Path="IOCP_GameServer.vcxproj" Id="4e1842a3-d237-44bc-872b-b93e01022259" />
 </Solution>

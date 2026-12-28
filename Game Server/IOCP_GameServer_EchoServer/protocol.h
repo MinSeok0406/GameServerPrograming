@@ -18,6 +18,9 @@ constexpr unsigned long ce_TimeoutCheckMs = 1000;
 
 constexpr int64_t ce_ReleaseFlagOn = (int64_t)1 << 32;
 
+constexpr uint16_t ce_LenSize = 2;
+constexpr uint16_t ce_MaxPayload = 1000;
+
 enum class TYPE
 {
     SEND,

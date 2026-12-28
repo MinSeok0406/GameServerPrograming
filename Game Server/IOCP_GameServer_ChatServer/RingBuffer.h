@@ -31,8 +31,8 @@ public:
 		return (useSize < toEnd) ? useSize : toEnd;
 	}
 
-	int				MoveRear(int pSize);						// 원하는 길이만큼 읽기위치 에서 삭제 / 쓰기 위치 이동
-	int				MoveFront(int pSize);						// 원하는 길이만큼 읽기위치 에서 삭제 / 쓰기 위치 이동
+	int				MoveRear(int pSize);						// 꺼낸 만큼 읽기 위치 이동
+	int				MoveFront(int pSize);						// 넣은 만큼 쓰기 위치 이동
 
 	inline char*	GetFrontBufferPtr() { return writePos; }	// 버퍼의 WritePos 포인터 얻음.
 	inline char*	GetRearBufferPtr() { return readPos; }		// 버퍼의 RearPos 포인터 얻음.

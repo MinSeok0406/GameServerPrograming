@@ -156,6 +156,7 @@
     <ClCompile Include="ServerMain.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="ChatProtocol.h" />
     <ClInclude Include="ChatServer.h" />
     <ClInclude Include="CpuUsage.h" />
     <ClInclude Include="CrashDump.h" />
