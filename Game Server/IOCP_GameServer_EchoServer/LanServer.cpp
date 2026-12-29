@@ -355,8 +355,11 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
 
     session->sendQ.enqueue(packet);
 
-    InterlockedIncrement(&session->count);
-    PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
+    if (InterlockedExchange(&session->sendRequestFlag, 1) == 0)
+    {
+        InterlockedIncrement(&session->count);
+        PostQueuedCompletionStatus(hcp, 0, (uint64_t)session, &g_sendPostOL);
+    }
 
     // count 가 0이면 releaseSession 수행
     decrementCount(session);
@@ -427,6 +430,7 @@ void LanServer::IOCPThread()
 
         if (overlapped == &g_sendPostOL)
         {
+            InterlockedExchange(&session->sendRequestFlag, 0);
             sendPost(session);
         }
         else if (GQCSret == FALSE || transferred == 0)
@@ -576,6 +580,7 @@ void LanServer::acceptThread()
         session->sendflag = 0;
         session->lastRecvTime = timeGetTime();
         session->disconnectFlag = 0;
+        session->sendRequestFlag = 0;
 
         memset(&(session->sendOL->overlapped), 0, sizeof(session->sendOL->overlapped));
         memset(&(session->recvOL->overlapped), 0, sizeof(session->recvOL->overlapped));
@@ -623,22 +628,36 @@ bool LanServer::sendPost(Session* session)
     }
 
     long cnt = 0;
-    WSABUF wsabufs[ce_MaxWsaBuf];
+    SerializationBuffer* sendBuf = packetPool->Alloc();
     SerializationBuffer* packet = nullptr;
+    sendBuf->clear();
 
-    while (cnt < ce_MaxWsaBuf && session->sendQ.dequeue(packet))
+    while (true)
     {
-        session->sendingPackets[cnt] = packet;
-        wsabufs[cnt].buf = packet->getBufferPtr();
-        wsabufs[cnt].len = packet->getDataSize();
-        ++cnt;
+        if (sendBuf->getFreeSize() < 2 + ce_MaxPayload)
+        {
+            break;
+        }
+
+        if (!session->sendQ.dequeue(packet))
+        {
+            break;
+        }
+
+        sendBuf->putData(packet->getBufferPtr(), packet->getDataSize());
+        freePacket(packet);
     }
 
-    if (cnt == 0)
+    if (sendBuf->getDataSize() == 0)
     {
         g_crashDump.Crash();
     }
 
+    session->sendingPackets[0] = sendBuf;
+    cnt = 1;
+    WSABUF wsabufs[1];
+    wsabufs[0].buf = sendBuf->getBufferPtr();
+    wsabufs[0].len = sendBuf->getDataSize();
     session->sendingCount = cnt;
 
     memset(&(session->sendOL->overlapped), 0, sizeof(session->sendOL->overlapped));

@@ -56,6 +56,7 @@ struct Session
     SendOverlapped* sendOL;
     RecvOverlapped* recvOL;
     long sendflag;
+    long sendRequestFlag;
 
     union
     {

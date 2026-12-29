@@ -10,8 +10,6 @@ using namespace std;
 #define SERVERPORT 6000
 
 long sessionCount = 0;
-uint64_t acceptCount = 0;
-uint64_t acceptCountTotal = 0;
 
 class Contents : public LanServer
 {
@@ -114,10 +112,6 @@ uint32_t monitorThread(LPVOID param)
 
         monitor.getNetworkMonitor(recvBytes, sendBytes);
         wprintf(L"recvBytes : %f \t sendBytes : %f\n", recvBytes, sendBytes);
-
-        auto ret = InterlockedExchange64((long long*)&acceptCount, 0);
-        acceptCountTotal += ret;
-        wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", ret, acceptCountTotal);
 
         wprintf(L"SessionCount : %ld\n", sessionCount);
 
