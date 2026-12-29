@@ -25,9 +25,9 @@ int wmain()
     monitor.monitorInit();
     monitor.collectQueryData();
 
-    //HANDLE hThread;
-    //hThread = (HANDLE)_beginthreadex(NULL, 0, monitorThread, NULL, 0, NULL);
-    //CloseHandle(hThread);
+    HANDLE hThread;
+    hThread = (HANDLE)_beginthreadex(NULL, 0, monitorThread, NULL, 0, NULL);
+    CloseHandle(hThread);
 
     if (!server.Start(SERVERPORT, 6, true, si.dwNumberOfProcessors, 20000))
     {
@@ -78,6 +78,7 @@ uint32_t monitorThread(LPVOID param)
         wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", ret, server.acceptCountTotal);
 
         wprintf(L"ConnectCount : %ld\n", server.connectCount);
+        wprintf(L"PlayerCount : %ld\n", server.getPlayerCount());
 
         wprintf(L"\n\n");
     }

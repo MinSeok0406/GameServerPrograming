@@ -41,11 +41,14 @@ public:
         AcquireSRWLockExclusive(&playersLock);
         auto iter = players.find(sessionID);
         Player* player = (iter == players.end()) ? nullptr : iter->second;
+        if (player != nullptr)
+        {
+            players.erase(sessionID);
+        }
         ReleaseSRWLockExclusive(&playersLock);
         
         if (player != nullptr)
         {
-            players.erase(sessionID);
             playerPool.Free(player);
         }
     }
@@ -72,10 +75,11 @@ public:
             }
             
             Player* player = playerPool.Alloc();
-            AcquireSRWLockExclusive(&playersLock);
             player->sessionID = sessionID;
             player->accountNo = accountNo;
             memcpy(player->nickname, nickname, sizeof(player->nickname));
+
+            AcquireSRWLockExclusive(&playersLock);
             auto result = players.insert({ sessionID, player });
             ReleaseSRWLockExclusive(&playersLock);
 
@@ -120,6 +124,14 @@ public:
         {
             printf("모르는 타입 Recv\n");
         }
+    }
+
+    inline int getPlayerCount() 
+    { 
+        AcquireSRWLockShared(&playersLock);
+        int size = (int)players.size();
+        ReleaseSRWLockShared(&playersLock);
+        return size;
     }
 
     long connectCount = 0;
