@@ -351,6 +351,7 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
     {
         g_crashDump.Crash();
     }
+    // 헤더 붙이기
     memcpy(packet->getBufferPtr(), &len, 2);
 
     session->sendQ.enqueue(packet);
@@ -825,9 +826,9 @@ bool LanServer::setSocketOption(SOCKET sock)
     optval.l_linger = 0;
     setsockopt(listen_sock, SOL_SOCKET, SO_LINGER, (const char*)&optval, sizeof(optval));
 
-    int newSize = 0;
+/*    int newSize = 0;
     setsockopt(listen_sock, SOL_SOCKET, SO_SNDBUF, (const char*)&newSize, sizeof(newSize));
-    setsockopt(listen_sock, SOL_SOCKET, SO_RCVBUF, (const char*)&newSize, sizeof(newSize));
+    setsockopt(listen_sock, SOL_SOCKET, SO_RCVBUF, (const char*)&newSize, sizeof(newSize));*/
 
     if (!nagle)
     {

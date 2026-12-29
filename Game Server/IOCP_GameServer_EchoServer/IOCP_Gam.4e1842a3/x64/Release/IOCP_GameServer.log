@@ -1,7 +1,7 @@
 ﻿  LanServer.cpp
   코드를 생성하고 있습니다.
-  9 of 220 functions ( 4.1%) were compiled, the rest were copied from previous compilation.
+  2 of 220 functions ( 0.9%) were compiled, the rest were copied from previous compilation.
     0 functions were new in current compilation
-    12 functions had inline decision re-evaluated but remain unchanged
+    1 functions had inline decision re-evaluated but remain unchanged
   코드를 생성했습니다.
   IOCP_GameServer.vcxproj -> C:\GamePrograming\Game Server\IOCP_GameServer_EchoServer\x64\Release\IOCP_GameServer_EchoServer.exe

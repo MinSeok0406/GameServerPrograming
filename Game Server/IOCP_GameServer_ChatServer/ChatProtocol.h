@@ -60,7 +60,29 @@ inline bool readLoginReq(SerializationBuffer& packet, int64_t& accountNo, wchar_
     }
 
     packet >> accountNo;
-    packet.getData((char*)nickname, 40);
+    packet.getData((char*)nickname, ce_NicknameLen * 2);
     nickname[ce_NicknameLen - 1] = '\0';
+    return true;
+}
+
+// SC_LOGIN : [타입 2][결과 1][계정 8]
+inline bool writeLoginRes(SerializationBuffer& packet, uint8_t result, int64_t& accountNo)
+{
+    packet << (uint16_t)PROTOCOL::SC_LOGIN;
+    packet << result;
+    packet << accountNo;
+
+    return true;
+}
+
+// SC_CHAT : [타입 2][계정 8][닉네임 40][채팅 바이트 수 2][채팅 내용]
+inline bool writeChatRes(SerializationBuffer& packet, int64_t& accountNo, wchar_t* nickname, char* text, uint16_t chatBytes)
+{
+    packet << (uint16_t)PROTOCOL::SC_CHAT;
+    packet << accountNo;
+    packet.putData((char*)nickname, ce_NicknameLen * 2);
+    packet << chatBytes;
+    packet.putData(text, chatBytes);
+
     return true;
 }

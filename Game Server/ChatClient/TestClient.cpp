@@ -1,6 +1,11 @@
 ﻿// ==================================================================
 //  TestClient.cpp : 채팅 서버 프로토콜 테스트 클라이언트 (Windows x64 콘솔)
 //
+//  [5단계] 서버가 에코 대신 SC_LOGIN, SC_CHAT 으로 응답하는 것을 확인한다.
+//   - 로그인  : CS_LOGIN 을 보내면 SC_LOGIN (결과 1, 같은 계정 번호) 이 온다
+//   - 채팅    : 로그인한 뒤 CS_CHAT 을 보내면 SC_CHAT (내 계정, 내 닉네임, 같은 내용) 이 온다
+//   - 규칙 위반 (로그인 없이 채팅, 로그인 두 번) 은 서버가 끊는다
+//
 //  메시지 형식 : [길이 2][타입 2][본문]      길이 = 타입 + 본문의 바이트 수
 //
 //  서버의 ChatProtocol.h 와 SerializationBuffer 를 일부러 include 하지 않는다.
@@ -10,7 +15,7 @@
 //  사용법
 //   TestClient.exe                              메뉴
 //   TestClient.exe 127.0.0.1 6000               접속할 주소를 정해서 메뉴
-//   TestClient.exe 127.0.0.1 6000 a             1 ~ 7 번 테스트를 차례로 실행하고 종료
+//   TestClient.exe 127.0.0.1 6000 a             1 ~ 8, b, c, d 테스트를 차례로 실행하고 종료
 //   TestClient.exe 127.0.0.1 6000 5 1234        5 번 테스트를 시드 1234 로 실행하고 종료
 // ==================================================================
 #define NOMINMAX
@@ -45,11 +50,14 @@ constexpr int ce_MaxPayload = 1000;
 constexpr int ce_NicknameLen = 20;     // 글자 수
 constexpr int ce_MaxChatBytes = 400;    // 200 글자
 
-// 지금 서버가 OnAccept 에서 보내는 접속 패킷의 값 (길이 8 + 이 값). 타입이 없는 메시지라 따로 처리한다.
+// 에코 서버의 OnAccept 가 더미에게 보내던 접속 패킷의 값. 5단계부터는 오면 안 된다.
 constexpr int64_t ce_HelloValue = 0x7fffffffffffffff;
 
-constexpr DWORD ce_EchoWaitMs = 3000;  // 에코를 기다리는 최대 시간
+constexpr DWORD ce_ReplyWaitMs = 3000;  // 응답을 기다리는 최대 시간
 constexpr DWORD ce_ReactWaitMs = 300;   // 잘못된 메시지를 보낸 뒤 서버의 반응을 보는 시간
+
+constexpr int ce_RepeatThread = 20;     // d 번 : 스레드 수
+constexpr int ce_RepeatCount = 100;    // d 번 : 스레드마다 접속하는 횟수
 
 // 보내고 받는 데이터는 1바이트 단위로 자르고 비교해야 해서 char 를 쓴다. (문자열은 모두 WCHAR)
 using Bytes = std::vector<char>;
@@ -99,6 +107,30 @@ Bytes MakeChat(const std::wstring& text)
     return MakeChatRaw(text, static_cast<uint16_t>(text.size() * sizeof(WCHAR)));
 }
 
+// 서버가 보내야 하는 응답. 바이트까지 똑같은지 비교한다.
+Bytes MakeLoginRes(int64_t accountNo)
+{
+    Bytes payload;
+    PutU16(payload, SC_LOGIN);
+    payload.push_back(1);                       // 결과 1 : 성공
+    Put(payload, &accountNo, sizeof(accountNo));
+    return payload;
+}
+
+Bytes MakeChatRes(int64_t accountNo, const WCHAR* nickname, const std::wstring& text)
+{
+    WCHAR fixedName[ce_NicknameLen] = {};
+    wcsncpy_s(fixedName, nickname, _TRUNCATE);
+
+    Bytes payload;
+    PutU16(payload, SC_CHAT);
+    Put(payload, &accountNo, sizeof(accountNo));
+    Put(payload, fixedName, sizeof(fixedName));
+    PutU16(payload, static_cast<uint16_t>(text.size() * sizeof(WCHAR)));
+    Put(payload, text.data(), text.size() * sizeof(WCHAR));
+    return payload;
+}
+
 // payload 앞에 길이 2바이트를 붙여 보낼 바이트 열 뒤에 이어 붙인다
 void AppendFrame(Bytes& stream, const Bytes& payload)
 {
@@ -138,14 +170,9 @@ void PrintMessage(const Bytes& payload)
     const char* p = payload.data();
     const size_t size = payload.size();
 
-    if (GetType(payload) == CS_CHAT && size >= 4)
+    if (GetType(payload) == CS_CHAT || GetType(payload) == CS_LOGIN)
     {
-        const std::wstring text(reinterpret_cast<const WCHAR*>(p + 4), (size - 4) / sizeof(WCHAR));
-        wprintf(L"  [에코] %ls\n", text.c_str());
-    }
-    else if (GetType(payload) == CS_LOGIN)
-    {
-        wprintf(L"  [에코] 로그인 메시지\n");
+        wprintf(L"  [에코] 보낸 메시지가 그대로 돌아왔습니다. 서버에 에코 코드가 남아 있습니다.\n");
     }
     else if (GetType(payload) == SC_LOGIN && size == 2 + 1 + 8)
     {
@@ -226,21 +253,15 @@ public:
             return false;
         }
 
-        // 접속 패킷을 받는다. 서버에서 이 패킷을 없앴다면 잠깐 기다리고 그냥 넘어간다.
-        Bytes first;
-        if (RecvMessage(first, ce_ReactWaitMs) == RECV::OK)
-        {
-            int64_t value = 0;
-            if (first.size() == sizeof(value))
-            {
-                memcpy(&value, first.data(), sizeof(value));
-            }
-            if (value != ce_HelloValue)
-            {
-                PrintHex(L"접속하자마자 받은 메시지", first);
-            }
-        }
         return true;
+    }
+
+    // 정상 종료(FIN) 대신 RST 로 끊는다
+    void CloseReset()
+    {
+        linger opt = { 1, 0 };
+        setsockopt(_sock, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&opt), sizeof(opt));
+        Close();
     }
 
     void Close()
@@ -279,7 +300,7 @@ public:
         return Send(data.data(), static_cast<int>(data.size()));
     }
 
-    // 메시지 하나가 다 모일 때까지 받는다. (3단계에서 서버가 할 일과 같다)
+    // 메시지 하나가 다 모일 때까지 받는다
     RECV RecvMessage(Bytes& payload, DWORD waitMs)
     {
         const ULONGLONG endTime = GetTickCount64() + waitMs;
@@ -339,58 +360,112 @@ private:
 };
 
 // ------------------------------------------------------------------
-//  에코 확인 : 보낸 메시지가 순서대로 똑같이 돌아오는지 본다
+//  응답 확인 : 기대한 응답이 순서대로 똑같이 오는지 본다
 // ------------------------------------------------------------------
-bool CheckEcho(Connection& conn, const std::vector<Bytes>& sent, bool print)
+void PrintDifference(const Bytes& expected, const Bytes& payload)
 {
-    for (size_t i = 0; i < sent.size(); ++i)
+    PrintHex(L"와야 하는 것", expected);
+    PrintHex(L"실제로 온 것", payload);
+
+    int64_t hello = 0;
+    if (payload.size() == sizeof(hello))
+    {
+        memcpy(&hello, payload.data(), sizeof(hello));
+    }
+    if (hello == ce_HelloValue)
+    {
+        wprintf(L"  → 더미용 접속 패킷입니다. OnAccept 에서 보내는 코드가 남아 있는지 확인하세요.\n");
+        return;
+    }
+    if (GetType(payload) == CS_LOGIN || GetType(payload) == CS_CHAT)
+    {
+        wprintf(L"  → 보낸 메시지가 그대로 돌아왔습니다. OnRecv 에 에코 코드가 남아 있는지 확인하세요.\n");
+        return;
+    }
+
+    // 닉네임 40바이트에서 글자가 끝난 뒤의 남는 칸만 다른 경우
+    constexpr size_t namePos = 2 + 8;
+    constexpr size_t nameBytes = ce_NicknameLen * sizeof(WCHAR);
+    if (GetType(payload) == SC_CHAT && payload.size() == expected.size() && payload.size() >= namePos + nameBytes)
+    {
+        Bytes fixed = payload;
+        WCHAR name[ce_NicknameLen];
+        memcpy(name, fixed.data() + namePos, nameBytes);
+        name[ce_NicknameLen - 1] = L'\0';
+        const size_t len = wcslen(name);
+        memset(name + len, 0, (ce_NicknameLen - len) * sizeof(WCHAR));
+        memcpy(fixed.data() + namePos, name, nameBytes);
+        if (fixed == expected)
+        {
+            wprintf(L"  → 닉네임 뒤의 남는 칸에 다른 값이 있습니다. 재사용한 Player 의 예전 닉네임이 새어 나갔을 수 있습니다.\n");
+            wprintf(L"     닉네임을 Player 에 넣을 때 40바이트를 모두 복사하는지 확인하세요.\n");
+        }
+    }
+}
+
+bool CheckReply(Connection& conn, const std::vector<Bytes>& expected, bool print)
+{
+    for (size_t i = 0; i < expected.size(); ++i)
     {
         Bytes payload;
-        const RECV ret = conn.RecvMessage(payload, ce_EchoWaitMs);
+        const RECV ret = conn.RecvMessage(payload, ce_ReplyWaitMs);
         if (ret != RECV::OK)
         {
-            wprintf(L"  %d개 중 %d번째 에코를 받지 못했습니다. (%ls)\n", static_cast<int>(sent.size()),
+            wprintf(L"  %d개 중 %d번째 응답을 받지 못했습니다. (%ls)\n", static_cast<int>(expected.size()),
                 static_cast<int>(i + 1), ret == RECV::CLOSED ? L"서버가 끊음" : L"3초 동안 안 옴");
             return false;
         }
 
         if (print)
         {
-            PrintHex(L"받음", payload);
             PrintMessage(payload);
         }
 
-        if (payload != sent[i])
+        if (payload != expected[i])
         {
-            wprintf(L"  %d번째 메시지가 보낸 것과 다릅니다.\n", static_cast<int>(i + 1));
-            PrintHex(L"보낸 것", sent[i]);
-            PrintHex(L"받은 것", payload);
+            wprintf(L"  %d번째 응답이 다릅니다.\n", static_cast<int>(i + 1));
+            PrintDifference(expected[i], payload);
             return false;
         }
     }
     return true;
 }
 
+bool Login(Connection& conn, int64_t accountNo, const WCHAR* nickname, bool print)
+{
+    Bytes stream;
+    AppendFrame(stream, MakeLogin(accountNo, nickname));
+    return conn.Send(stream) && CheckReply(conn, { MakeLoginRes(accountNo) }, print);
+}
+
 // ------------------------------------------------------------------
-//  1, 2 : 정상 메시지 하나
+//  1, 2 : 로그인 하나, 채팅 하나
 // ------------------------------------------------------------------
-bool TestOne(const Bytes& payload)
+constexpr int64_t ce_TestAccount = 1001;
+const WCHAR* const g_testName = L"tester";
+
+bool TestLogin()
 {
     Connection conn;
-    if (!conn.Connect())
+    return conn.Connect() && Login(conn, ce_TestAccount, g_testName, true);
+}
+
+bool TestChat()
+{
+    Connection conn;
+    if (!conn.Connect() || !Login(conn, ce_TestAccount, g_testName, true))
     {
         return false;
     }
 
     Bytes stream;
-    AppendFrame(stream, payload);
+    AppendFrame(stream, MakeChat(L"안녕"));
     PrintHex(L"보냄 (길이 포함)", stream);
-
-    return conn.Send(stream) && CheckEcho(conn, { payload }, true);
+    return conn.Send(stream) && CheckReply(conn, { MakeChatRes(ce_TestAccount, g_testName, L"안녕") }, true);
 }
 
 // ------------------------------------------------------------------
-//  3 : 메시지 2개를 1바이트씩 나눠 보내기
+//  3 : 로그인 1개와 채팅 2개를 1바이트씩 나눠 보내기
 // ------------------------------------------------------------------
 bool TestOneByte()
 {
@@ -400,12 +475,10 @@ bool TestOneByte()
         return false;
     }
 
-    const std::vector<Bytes> messages = { MakeChat(L"한 바이트씩"), MakeChat(L"보냅니다") };
     Bytes stream;
-    for (const Bytes& m : messages)
-    {
-        AppendFrame(stream, m);
-    }
+    AppendFrame(stream, MakeLogin(ce_TestAccount, g_testName));
+    AppendFrame(stream, MakeChat(L"한 바이트씩"));
+    AppendFrame(stream, MakeChat(L"보냅니다"));
 
     for (char c : stream)
     {
@@ -416,11 +489,13 @@ bool TestOneByte()
         }
         Sleep(2);       // 서버의 recv 가 1바이트씩 완료되도록 쉬어 준다
     }
-    return CheckEcho(conn, messages, true);
+    return CheckReply(conn, { MakeLoginRes(ce_TestAccount), MakeChatRes(ce_TestAccount, g_testName, L"한 바이트씩"),
+        MakeChatRes(ce_TestAccount, g_testName, L"보냅니다") }, true);
 }
 
 // ------------------------------------------------------------------
-//  4 : 메시지 10개를 한 번에 붙여 보내기
+//  4 : 로그인 1개와 채팅 10개를 한 번에 붙여 보내기
+//      로그인 응답을 기다리지 않고 채팅을 보내도, 서버가 순서대로 처리하면 모두 응답이 온다
 // ------------------------------------------------------------------
 bool TestMerged()
 {
@@ -430,20 +505,23 @@ bool TestMerged()
         return false;
     }
 
-    std::vector<Bytes> messages;
     Bytes stream;
+    std::vector<Bytes> expected;
+    AppendFrame(stream, MakeLogin(ce_TestAccount, g_testName));
+    expected.push_back(MakeLoginRes(ce_TestAccount));
     for (int i = 1; i <= 10; ++i)
     {
-        messages.push_back(MakeChat(L"붙여 보내기 " + std::to_wstring(i)));
-        AppendFrame(stream, messages.back());
+        const std::wstring text = L"붙여 보내기 " + std::to_wstring(i);
+        AppendFrame(stream, MakeChat(text));
+        expected.push_back(MakeChatRes(ce_TestAccount, g_testName, text));
     }
 
-    wprintf(L"  메시지 10개, %d바이트를 send 한 번으로 보냅니다.\n", static_cast<int>(stream.size()));
-    return conn.Send(stream) && CheckEcho(conn, messages, true);
+    wprintf(L"  로그인 1개와 채팅 10개, %d바이트를 send 한 번으로 보냅니다.\n", static_cast<int>(stream.size()));
+    return conn.Send(stream) && CheckReply(conn, expected, true);
 }
 
 // ------------------------------------------------------------------
-//  5 : 1000개를 무작위 크기로 붙이고 잘라 보내기
+//  5 : 채팅 1000개를 무작위 크기로 붙이고 잘라 보내기
 // ------------------------------------------------------------------
 bool TestRandom()
 {
@@ -455,7 +533,7 @@ bool TestRandom()
     wprintf(L"  시드 : %u (실패하면 이 값으로 똑같이 다시 실행할 수 있습니다)\n", seed);
 
     Connection conn;
-    if (!conn.Connect())
+    if (!conn.Connect() || !Login(conn, ce_TestAccount, g_testName, false))
     {
         return false;
     }
@@ -464,7 +542,7 @@ bool TestRandom()
     while (done < total)
     {
         // 메시지 1 ~ 20개를 이어 붙인다. 채팅은 0 ~ 200 글자
-        std::vector<Bytes> messages;
+        std::vector<Bytes> expected;
         Bytes stream;
         for (int n = pick(1, 20); n > 0 && done < total; --n, ++done)
         {
@@ -473,8 +551,8 @@ bool TestRandom()
             {
                 c = static_cast<WCHAR>(pick(0xAC00, 0xD7A3));       // 가 ~ 힣
             }
-            messages.push_back(MakeChat(text));
-            AppendFrame(stream, messages.back());
+            AppendFrame(stream, MakeChat(text));
+            expected.push_back(MakeChatRes(ce_TestAccount, g_testName, text));
         }
 
         // 메시지 경계와 상관없이 1 ~ 700바이트씩 잘라 보낸다
@@ -493,42 +571,30 @@ bool TestRandom()
             }
         }
 
-        if (!CheckEcho(conn, messages, false))
+        if (!CheckReply(conn, expected, false))
         {
             wprintf(L"  %d개째 근처에서 실패했습니다.\n", done);
             return false;
         }
     }
-    wprintf(L"  메시지 %d개가 모두 그대로 돌아왔습니다.\n", done);
+    wprintf(L"  채팅 %d개의 응답이 모두 맞습니다.\n", done);
     return true;
 }
 
 // ------------------------------------------------------------------
-//  6, 7, 8 : 잘못된 메시지를 새 연결로 하나씩 보내고 서버의 반응을 본다
+//  6, 7 : 읽을 수 없는 메시지를 새 연결로 하나씩 보낸 뒤, 같은 연결로 정상 메시지를 보낸다
+//         무시하거나 끊으면 통과. 잘못된 메시지에 응답이 오면 실패
 // ------------------------------------------------------------------
 struct BadCase
 {
     std::wstring name;
     Bytes        stream;
+    bool         needLogin;         // true 면 로그인한 뒤에 보낸다
 };
-
-// 이상한 메시지를 받은 뒤에도 서버가 살아 있는지, 새 연결로 정상 메시지를 보내 확인한다
-bool IsServerAlive()
-{
-    Connection conn;
-    if (!conn.Connect())
-    {
-        return false;
-    }
-    const Bytes payload = MakeChat(L"살아 있나요");
-    Bytes stream;
-    AppendFrame(stream, payload);
-    Bytes reply;
-    return conn.Send(stream) && conn.RecvMessage(reply, ce_EchoWaitMs) == RECV::OK;
-}
 
 bool RunBadCases(const std::vector<BadCase>& cases)
 {
+    bool ok = true;
     for (const BadCase& c : cases)
     {
         Connection conn;
@@ -537,37 +603,48 @@ bool RunBadCases(const std::vector<BadCase>& cases)
             wprintf(L"  서버가 죽었을 수 있습니다.\n");
             return false;
         }
-
-        conn.Send(c.stream);
-
-        // 끊길 때까지, 또는 ce_ReactWaitMs 동안 본다
-        const ULONGLONG endTime = GetTickCount64() + ce_ReactWaitMs;
-        bool received = false;
-        RECV ret;
-        while ((ret = conn.RecvSome(endTime)) == RECV::OK)
+        if (c.needLogin && !Login(conn, ce_TestAccount, g_testName, false))
         {
-            received = true;
+            return false;
         }
 
-        const WCHAR* reaction = ret == RECV::CLOSED ? L"서버가 끊음" : (received ? L"데이터가 돌아옴" : L"반응 없음");
-        wprintf(L"  %ls → %ls\n", c.name.c_str(), reaction);
-    }
+        Bytes stream = c.stream;
+        AppendFrame(stream, c.needLogin ? MakeChat(L"확인") : MakeLogin(ce_TestAccount, g_testName));
+        const Bytes expected = c.needLogin ? MakeChatRes(ce_TestAccount, g_testName, L"확인") : MakeLoginRes(ce_TestAccount);
+        conn.Send(stream);
 
-    if (!IsServerAlive())
-    {
-        wprintf(L"  그 뒤에 보낸 정상 메시지에 서버가 응답하지 않습니다.\n");
-        return false;
+        Bytes payload;
+        const RECV ret = conn.RecvMessage(payload, ce_ReplyWaitMs);
+        if (ret == RECV::OK && payload == expected)
+        {
+            wprintf(L"  %ls → 무시함 (다음 정상 메시지에는 응답)\n", c.name.c_str());
+        }
+        else if (ret == RECV::CLOSED)
+        {
+            wprintf(L"  %ls → 서버가 끊음\n", c.name.c_str());
+        }
+        else if (ret == RECV::TIMEOUT)
+        {
+            wprintf(L"  %ls → [실패] 다음 정상 메시지에도 응답이 없음\n", c.name.c_str());
+            ok = false;
+        }
+        else
+        {
+            wprintf(L"  %ls → [실패] 잘못된 메시지에 응답이 옴\n", c.name.c_str());
+            PrintDifference(expected, payload);
+            ok = false;
+        }
     }
-    wprintf(L"  그 뒤에 보낸 정상 메시지에는 서버가 응답했습니다.\n");
-    return true;
+    return ok;
 }
 
 // 길이 헤더는 자른 크기에 맞게 적는다. 그래서 자르기(LanServer)는 통과하고, 읽기 함수(ChatServer)가 걸러야 한다.
-void AddCut(std::vector<BadCase>& cases, const WCHAR* name, const Bytes& payload, size_t cutSize)
+void AddCut(std::vector<BadCase>& cases, const WCHAR* name, const Bytes& payload, size_t cutSize, bool needLogin)
 {
     BadCase c;
     c.name = std::wstring(name) + L" " + std::to_wstring(payload.size()) + L" 중 " + std::to_wstring(cutSize) + L"바이트만";
     AppendFrame(c.stream, Bytes(payload.begin(), payload.begin() + cutSize));
+    c.needLogin = needLogin;
     cases.push_back(c);
 }
 
@@ -578,17 +655,14 @@ bool TestTruncated()
     const Bytes chat = MakeChat(L"안녕");
     for (size_t cut = 1; cut < chat.size(); ++cut)
     {
-        AddCut(cases, L"CS_CHAT", chat, cut);
+        AddCut(cases, L"CS_CHAT", chat, cut, true);
     }
 
-    const Bytes login = MakeLogin(1001, L"tester");
+    const Bytes login = MakeLogin(ce_TestAccount, g_testName);
     for (size_t cut : { 2, 4, 9, 10, 30, 49 })
     {
-        AddCut(cases, L"CS_LOGIN", login, cut);
+        AddCut(cases, L"CS_LOGIN", login, cut, false);
     }
-
-    wprintf(L"  서버 콘솔에 읽기 실패 %d번, 성공 1번(마지막에 보내는 확인용 채팅)이 나와야 합니다.\n",
-        static_cast<int>(cases.size()));
     return RunBadCases(cases);
 }
 
@@ -600,6 +674,7 @@ bool TestFakeChatBytes()
             BadCase c;
             c.name = name;
             AppendFrame(c.stream, payload);
+            c.needLogin = true;
             cases.push_back(c);
         };
 
@@ -613,35 +688,201 @@ bool TestFakeChatBytes()
     // 실제로 402바이트를 보내는 경우. 길이는 맞지만 최대 크기를 넘는다.
     add(L"실제로 201글자를 보냄", MakeChat(std::wstring(201, L'가')));
 
-    // 닉네임 20칸을 0 없이 꽉 채운 경우. 길이는 정상이라 읽기는 성공해야 하고, 이름은 19글자로 끝나야 한다.
-    Bytes fullName = MakeLogin(1001, L"");
+    Bytes unknown;
+    PutU16(unknown, 99);
+    add(L"모르는 타입 99", unknown);
+
+    if (!RunBadCases(cases))
+    {
+        return false;
+    }
+
+    // 닉네임 20칸을 0 없이 꽉 채운 로그인. 로그인은 성공하고, 이름은 19글자로 끝나야 한다.
+    Connection conn;
+    if (!conn.Connect())
+    {
+        return false;
+    }
+    Bytes fullName = MakeLogin(ce_TestAccount, L"");
     const std::wstring name(ce_NicknameLen, L'나');
     memcpy(fullName.data() + 2 + 8, name.data(), ce_NicknameLen * sizeof(WCHAR));
-    add(L"닉네임 20칸이 꽉 참 (읽기 성공)", fullName);
 
-    wprintf(L"  서버 콘솔에 읽기 실패 6번, 성공 2번(꽉 찬 닉네임, 마지막 확인용 채팅)이 나와야 합니다.\n");
-    return RunBadCases(cases);
+    Bytes stream;
+    AppendFrame(stream, fullName);
+    AppendFrame(stream, MakeChat(L"이름 확인"));
+    wprintf(L"  닉네임 20칸이 꽉 찬 로그인\n");
+    return conn.Send(stream) && CheckReply(conn, { MakeLoginRes(ce_TestAccount),
+        MakeChatRes(ce_TestAccount, std::wstring(ce_NicknameLen - 1, L'나').c_str(), L"이름 확인") }, true);
 }
 
+// ------------------------------------------------------------------
+//  8 : 길이 헤더를 속이기. 앞의 3개는 서버가 끊고, 마지막은 나머지를 기다려야 한다
+// ------------------------------------------------------------------
 bool TestFakeLength()
 {
-    std::vector<BadCase> cases;
-    auto add = [&cases](const WCHAR* name, uint16_t len, int bodySize)
+    struct { const WCHAR* name; uint16_t len; int bodySize; bool mustClose; } cases[] =
+    {
+        { L"길이 0", 0, 0, true },
+        { L"길이 1001 (최대 1000 초과)", ce_MaxPayload + 1, ce_MaxPayload + 1, true },
+        { L"길이 65535", 0xFFFF, 100, true },
+        { L"길이 100, 10바이트만 보냄", 100, 10, false }
+    };
+
+    bool ok = true;
+    for (const auto& c : cases)
+    {
+        Connection conn;
+        if (!conn.Connect())
         {
-            BadCase c;
-            c.name = name;
-            PutU16(c.stream, len);
-            c.stream.insert(c.stream.end(), bodySize, 'A');
-            cases.push_back(c);
-        };
+            return false;
+        }
 
-    add(L"길이 0", 0, 0);
-    add(L"길이 1001 (최대 1000 초과)", ce_MaxPayload + 1, ce_MaxPayload + 1);
-    add(L"길이 65535", 0xFFFF, 100);
-    add(L"길이 100, 10바이트만 보냄", 100, 10);
+        Bytes stream;
+        PutU16(stream, c.len);
+        stream.insert(stream.end(), c.bodySize, 'A');
+        conn.Send(stream);
 
-    wprintf(L"  3단계를 마친 서버라면 앞의 3개는 끊고, 마지막은 나머지를 기다려야 합니다. (반응 없음)\n");
-    return RunBadCases(cases);
+        const RECV ret = conn.RecvSome(GetTickCount64() + (c.mustClose ? ce_ReplyWaitMs : ce_ReactWaitMs));
+        const bool pass = ret == (c.mustClose ? RECV::CLOSED : RECV::TIMEOUT);
+        wprintf(L"  %ls → %ls%ls\n", c.name, pass ? L"" : L"[실패] ",
+            ret == RECV::CLOSED ? L"서버가 끊음" : (ret == RECV::OK ? L"응답이 옴" : L"반응 없음"));
+        ok = ok && pass;
+    }
+    return ok;
+}
+
+// ------------------------------------------------------------------
+//  b, c : 로그인 규칙을 어기면 서버가 끊는지 본다
+// ------------------------------------------------------------------
+bool MustClose(Connection& conn)
+{
+    Bytes payload;
+    const RECV ret = conn.RecvMessage(payload, ce_ReplyWaitMs);
+    if (ret == RECV::CLOSED)
+    {
+        wprintf(L"  서버가 끊었습니다.\n");
+        return true;
+    }
+    if (ret == RECV::TIMEOUT)
+    {
+        wprintf(L"  3초가 지나도 서버가 끊지 않았습니다.\n");
+        return false;
+    }
+    wprintf(L"  끊지 않고 응답을 보냈습니다.\n");
+    PrintMessage(payload);
+    return false;
+}
+
+bool TestChatWithoutLogin()
+{
+    Connection conn;
+    if (!conn.Connect())
+    {
+        return false;
+    }
+    Bytes stream;
+    AppendFrame(stream, MakeChat(L"로그인 안 했어요"));
+    return conn.Send(stream) && MustClose(conn);
+}
+
+bool TestLoginTwice()
+{
+    Connection conn;
+    if (!conn.Connect() || !Login(conn, ce_TestAccount, g_testName, true))
+    {
+        return false;
+    }
+    wprintf(L"  같은 연결로 한 번 더 로그인합니다.\n");
+    Bytes stream;
+    AppendFrame(stream, MakeLogin(ce_TestAccount + 1, L"tester2"));
+    return conn.Send(stream) && MustClose(conn);
+}
+
+// ------------------------------------------------------------------
+//  d : 여러 스레드가 접속, 로그인, 채팅, 끊기를 반복한다
+//      Player 를 담는 자료구조에 여러 워커가 동시에 들어가게 만들고, 남의 닉네임이 오지 않는지 본다
+// ------------------------------------------------------------------
+volatile long g_repeatFail = 0;
+volatile long g_repeatLogin = 0;
+
+unsigned __stdcall RepeatThread(void* arg)
+{
+    const int index = static_cast<int>(reinterpret_cast<intptr_t>(arg));
+    std::mt19937 rng(static_cast<uint32_t>(GetTickCount64()) + index * 7919);
+    auto pick = [&rng](int low, int high) { return std::uniform_int_distribution<int>(low, high)(rng); };
+
+    for (int i = 0; i < ce_RepeatCount && g_repeatFail == 0; ++i)
+    {
+        Connection conn;
+        if (!conn.Connect())
+        {
+            InterlockedIncrement(&g_repeatFail);
+            return 0;
+        }
+
+        const int kind = pick(0, 3);        // 0 : 접속만 하고 끊기
+        if (kind != 0)
+        {
+            const int64_t accountNo = static_cast<int64_t>(index + 1) * 100000 + i;
+            const std::wstring name = L"user" + std::to_wstring(accountNo);
+            if (!Login(conn, accountNo, name.c_str(), false))
+            {
+                InterlockedIncrement(&g_repeatFail);
+                return 0;
+            }
+            InterlockedIncrement(&g_repeatLogin);
+
+            Bytes stream;
+            std::vector<Bytes> expected;
+            for (int n = pick(1, 20); n > 0; --n)
+            {
+                const std::wstring text = name + L" : " + std::to_wstring(n);
+                AppendFrame(stream, MakeChat(text));
+                expected.push_back(MakeChatRes(accountNo, name.c_str(), text));
+            }
+            conn.Send(stream);
+
+            // 1 : 응답을 안 읽고 끊기, 2 와 3 : 응답을 모두 확인하고 끊기
+            if (kind != 1 && !CheckReply(conn, expected, false))
+            {
+                InterlockedIncrement(&g_repeatFail);
+                return 0;
+            }
+        }
+
+        if (pick(0, 1) == 0)
+        {
+            conn.CloseReset();
+        }
+    }
+    return 0;
+}
+
+bool TestRepeat()
+{
+    wprintf(L"  스레드 %d개가 각각 %d번씩 접속, 로그인, 채팅, 끊기를 반복합니다.\n", ce_RepeatThread, ce_RepeatCount);
+    g_repeatFail = 0;
+    g_repeatLogin = 0;
+
+    HANDLE threads[ce_RepeatThread];
+    int count = 0;
+    for (int i = 0; i < ce_RepeatThread; ++i)
+    {
+        const uintptr_t handle = _beginthreadex(nullptr, 0, RepeatThread, reinterpret_cast<void*>(static_cast<intptr_t>(i)), 0, nullptr);
+        if (handle != 0)
+        {
+            threads[count++] = reinterpret_cast<HANDLE>(handle);
+        }
+    }
+    WaitForMultipleObjects(count, threads, TRUE, INFINITE);
+    for (int i = 0; i < count; ++i)
+    {
+        CloseHandle(threads[i]);
+    }
+
+    wprintf(L"  로그인 %d번, 실패 %d번\n", static_cast<int>(g_repeatLogin), static_cast<int>(g_repeatFail));
+    wprintf(L"  1 ~ 2초 뒤 서버 콘솔에서 접속 수와 플레이어 수가 모두 0인지 확인하세요.\n");
+    return count == ce_RepeatThread && g_repeatFail == 0;
 }
 
 // ------------------------------------------------------------------
@@ -736,52 +977,63 @@ void ChatMode()
 // ------------------------------------------------------------------
 //  메뉴
 // ------------------------------------------------------------------
-bool RunTest(WCHAR key)
+struct TestItem
 {
-    static const WCHAR* names[] =
-    {
-        L"", L"로그인 1개", L"채팅 1개 (안녕)", L"1바이트씩 쪼개기", L"10개 붙이기", L"무작위 1000개",
-        L"잘린 메시지", L"거짓 채팅 길이", L"거짓 헤더 길이"
-    };
-    wprintf(L"\n[%lc] %ls\n", key, names[key - L'0']);
+    WCHAR        key;
+    const WCHAR* name;
+    bool       (*func)();
+};
 
-    bool ok = false;
-    switch (key)
+const TestItem g_tests[] =
+{
+    { L'1', L"로그인 1개",              TestLogin },
+    { L'2', L"로그인하고 채팅 1개",     TestChat },
+    { L'3', L"1바이트씩 쪼개기",        TestOneByte },
+    { L'4', L"로그인 + 채팅 10개 붙이기", TestMerged },
+    { L'5', L"무작위 채팅 1000개",      TestRandom },
+    { L'6', L"잘린 메시지",             TestTruncated },
+    { L'7', L"거짓 채팅 길이",          TestFakeChatBytes },
+    { L'8', L"거짓 헤더 길이",          TestFakeLength },
+    { L'b', L"로그인 안 하고 채팅",     TestChatWithoutLogin },
+    { L'c', L"로그인 두 번",            TestLoginTwice },
+    { L'd', L"접속과 끊기 반복",        TestRepeat }
+};
+
+const TestItem* FindTest(WCHAR key)
+{
+    for (const TestItem& test : g_tests)
     {
-    case L'1': ok = TestOne(MakeLogin(1001, L"tester")); break;
-    case L'2': ok = TestOne(MakeChat(L"안녕")); break;
-    case L'3': ok = TestOneByte(); break;
-    case L'4': ok = TestMerged(); break;
-    case L'5': ok = TestRandom(); break;
-    case L'6': ok = TestTruncated(); break;
-    case L'7': ok = TestFakeChatBytes(); break;
-    case L'8': ok = TestFakeLength(); break;
+        if (test.key == key)
+        {
+            return &test;
+        }
     }
-    if (!ok)
-    {
-        wprintf(L"  => 실패\n");
-    }
-    else if (key <= L'5')
-    {
-        wprintf(L"  => 통과\n");
-    }
-    else
-    {
-        // 6 ~ 8 번은 서버가 죽지 않았다는 것까지만 여기서 알 수 있다
-        wprintf(L"  => 서버는 살아 있음. 읽기 결과는 서버 콘솔에서 확인하세요.\n");
-    }
+    return nullptr;
+}
+
+bool RunTest(const TestItem& test)
+{
+    wprintf(L"\n[%lc] %ls\n", test.key, test.name);
+    const bool ok = test.func();
+    wprintf(ok ? L"  => 통과\n" : L"  => 실패\n");
     return ok;
 }
 
 // 실패한 테스트 수를 반환한다
 int RunAll()
 {
+    std::wstring failed;
     int fail = 0;
-    for (WCHAR key = L'1'; key <= L'7'; ++key)
+    for (const TestItem& test : g_tests)
     {
-        fail += RunTest(key) ? 0 : 1;
+        if (!RunTest(test))
+        {
+            failed += L" ";
+            failed += test.key;
+            ++fail;
+        }
     }
-    wprintf(L"\n7개 중 실패 %d개 (6, 7번의 읽기 결과는 서버 콘솔에서 확인)\n", fail);
+    wprintf(L"\n%d개 중 실패 %d개%ls%ls\n", static_cast<int>(_countof(g_tests)), fail, fail ? L" :" : L"", failed.c_str());
     return fail;
 }
 
@@ -803,15 +1055,8 @@ int wmain(int argc, wchar_t* argv[])
     int ret = 0;
     if (argc > 3)
     {
-        const WCHAR key = argv[3][0];
-        if (key >= L'1' && key <= L'8')
-        {
-            ret = RunTest(key) ? 0 : 1;
-        }
-        else
-        {
-            ret = RunAll();
-        }
+        const TestItem* test = FindTest(argv[3][0]);
+        ret = test != nullptr ? (RunTest(*test) ? 0 : 1) : RunAll();
         WSACleanup();
         return ret;
     }
@@ -819,10 +1064,11 @@ int wmain(int argc, wchar_t* argv[])
     for (;;)
     {
         wprintf(L"\n===== 테스트 클라이언트 (%ls:%d) =====\n", g_ip, g_port);
-        wprintf(L" 1 로그인 1개        2 채팅 1개 (안녕)\n");
-        wprintf(L" 3 1바이트씩 쪼개기  4 10개 붙이기       5 무작위 1000개\n");
-        wprintf(L" 6 잘린 메시지       7 거짓 채팅 길이    8 거짓 헤더 길이 (3단계 뒤에)\n");
-        wprintf(L" 9 직접 채팅         a 1~7 모두 실행     q 종료\n> ");
+        wprintf(L" 1 로그인 1개            2 로그인하고 채팅 1개   3 1바이트씩 쪼개기\n");
+        wprintf(L" 4 로그인 + 채팅 10개    5 무작위 채팅 1000개    6 잘린 메시지\n");
+        wprintf(L" 7 거짓 채팅 길이        8 거짓 헤더 길이\n");
+        wprintf(L" b 로그인 안 하고 채팅   c 로그인 두 번          d 접속과 끊기 반복\n");
+        wprintf(L" 9 직접 채팅             a 모두 실행             q 종료\n> ");
 
         const WCHAR key = static_cast<WCHAR>(_getwch());
         wprintf(L"%lc\n", key >= L' ' ? key : L' ');
@@ -830,9 +1076,9 @@ int wmain(int argc, wchar_t* argv[])
         {
             break;
         }
-        else if (key >= L'1' && key <= L'8')
+        else if (const TestItem* test = FindTest(key))
         {
-            RunTest(key);
+            RunTest(*test);
         }
         else if (key == L'9')
         {

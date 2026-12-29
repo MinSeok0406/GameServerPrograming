@@ -1,12 +1,27 @@
 ﻿#pragma once
 #include "LanServer.h"
 #include <stdio.h>
+#include <unordered_map>
+
+struct Player
+{
+    uint64_t    sessionID;
+    int64_t     accountNo;
+    wchar_t     nickname[20];
+};
 
 class ChatServer : public LanServer
 {
 public:
-    ChatServer() = default;
-    ~ChatServer() = default;
+    ChatServer()
+    {
+        InitializeSRWLock(&playersLock);
+    }
+
+    ~ChatServer()
+    {
+
+    }
 
     // LanServer을(를) 통해 상속됨
     bool OnConnectionRequest(const wchar_t* ip, uint16_t port) override
@@ -18,25 +33,25 @@ public:
     void OnAccept(uint64_t sessionID, const wchar_t* ip, uint16_t port) override
     {
         InterlockedIncrement(&connectCount);
-        SerializationBuffer* packet = allocPacket();
-
-        int64_t data = 0x7fffffffffffffff;
-        *packet << data;
-
-        sendPacket(sessionID, packet);
     }
 
     void OnRelease(uint64_t sessionID) override
     {
         InterlockedDecrement(&connectCount);
+        AcquireSRWLockExclusive(&playersLock);
+        auto iter = players.find(sessionID);
+        Player* player = (iter == players.end()) ? nullptr : iter->second;
+        ReleaseSRWLockExclusive(&playersLock);
+        
+        if (player != nullptr)
+        {
+            players.erase(sessionID);
+            playerPool.Free(player);
+        }
     }
 
     void OnRecv(uint64_t sessionID, SerializationBuffer* packet) override
     {
-        SerializationBuffer* echo = allocPacket();
-        echo->putData(packet->getBufferPtr(), packet->getDataSize());
-        sendPacket(sessionID, echo);
-
         if (packet->getDataSize() < 2)
         {
             printf("데이터가 타입보다 적어서 실패\n");
@@ -55,10 +70,39 @@ public:
                 printf("로그인 실패\n");
                 return;
             }
-            wprintf(L"%ws\n", nickname);
+            
+            Player* player = playerPool.Alloc();
+            AcquireSRWLockExclusive(&playersLock);
+            player->sessionID = sessionID;
+            player->accountNo = accountNo;
+            memcpy(player->nickname, nickname, sizeof(player->nickname));
+            auto result = players.insert({ sessionID, player });
+            ReleaseSRWLockExclusive(&playersLock);
+
+            if (!result.second)
+            {
+                playerPool.Free(player);
+                disconnect(sessionID);
+                return;
+            }
+            
+            SerializationBuffer* sendpacket = allocPacket();
+            writeLoginRes(*sendpacket, 1, player->accountNo);
+            sendPacket(sessionID, sendpacket);
         }
         else if (type == (uint16_t)PROTOCOL::CS_CHAT)
         {
+            AcquireSRWLockShared(&playersLock);
+            auto iter = players.find(sessionID);
+            Player* player = (iter == players.end()) ? nullptr : iter->second;
+            ReleaseSRWLockShared(&playersLock);
+
+            if (player == nullptr)
+            {
+                disconnect(sessionID);
+                return;
+            }
+
             wchar_t text[ce_MaxChatBytes];
             uint16_t bytes = 0;
             if (!readChatReq(*packet, (char*)text, bytes))
@@ -67,7 +111,10 @@ public:
                 return;
             }
             text[bytes / 2] = '\0';
-            wprintf(L"%ws\n", text);
+
+            SerializationBuffer* sendpacket = allocPacket();
+            writeChatRes(*sendpacket, player->accountNo, player->nickname, (char*)text, bytes);
+            sendPacket(sessionID, sendpacket);
         }
         else
         {
@@ -78,5 +125,7 @@ public:
     long connectCount = 0;
 
 private:
-
+    std::unordered_map<uint64_t, Player*>   players;
+    SRWLOCK                                 playersLock;
+    TlsObjectFreeList<Player>               playerPool;
 };
