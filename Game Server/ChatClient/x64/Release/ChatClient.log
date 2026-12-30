@@ -1,7 +1,7 @@
-﻿  TestClient.cpp
+﻿  ChatDummy.cpp
+  TestClient.cpp
   코드를 생성하고 있습니다.
-  76 of 541 functions (14.0%) were compiled, the rest were copied from previous compilation.
-    33 functions were new in current compilation
-    134 functions had inline decision re-evaluated but remain unchanged
+  Compiler switch has changed, fall back to full compilation.
+  All 609 functions were compiled because no usable IPDB/IOBJ from previous compilation was found.
   코드를 생성했습니다.
   ChatClient.vcxproj -> C:\GamePrograming\Game Server\IOCP_GameServer_ChatServer\x64\Release\ChatClient.exe

@@ -52,6 +52,8 @@ public:
     // [TIMEOUT] 모니터 출력용: 지금까지 타임아웃으로 끊은 세션 수
     long getTimeoutCount() const { return timeoutCount; }
 
+    long getsendQFullCount() const { return sendQFullCount; }
+
     // 컨텐츠에서 재정의하는 함수
     virtual bool OnConnectionRequest(const wchar_t* ip, uint16_t port) = 0;
     virtual void OnAccept(uint64_t sessionID, const wchar_t* ip, uint16_t port) = 0;
@@ -102,6 +104,7 @@ private:
     uint64_t idCounter = 0;
 
     long timeoutCount = 0;
+    long sendQFullCount = 0;
 
     HANDLE hcp;
     HANDLE hAcceptThread;

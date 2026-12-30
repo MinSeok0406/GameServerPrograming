@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "LanServer.h"
+#include "Profile.h"
 #include <stdio.h>
+#include <vector>
 #include <unordered_map>
 
 struct Player
@@ -116,9 +118,29 @@ public:
             }
             text[bytes / 2] = '\0';
 
-            SerializationBuffer* sendpacket = allocPacket();
-            writeChatRes(*sendpacket, player->accountNo, player->nickname, (char*)text, bytes);
-            sendPacket(sessionID, sendpacket);
+            std::vector<uint64_t> playerids;
+            playerids.reserve(players.size());
+
+            PRO_BEGIN(L"ChatCopy");
+            AcquireSRWLockShared(&playersLock);
+            for (auto& p : players)
+            {
+                playerids.push_back(p.first);
+            }
+            ReleaseSRWLockShared(&playersLock);
+            PRO_END(L"ChatCopy");
+
+            InterlockedIncrement64(&chatCount);
+            InterlockedAdd64(&chatSendCount, playerids.size());
+            
+            PRO_BEGIN(L"ChatSend");
+            for (auto i = 0; i < playerids.size(); ++i)
+            {
+                SerializationBuffer* sendpacket = allocPacket();
+                writeChatRes(*sendpacket, player->accountNo, player->nickname, (char*)text, bytes);
+                sendPacket(playerids[i], sendpacket);
+            }
+            PRO_END(L"ChatSend");
         }
         else
         {
@@ -135,6 +157,8 @@ public:
     }
 
     long connectCount = 0;
+    int64_t chatCount = 0;
+    int64_t chatSendCount = 0;
 
 private:
     std::unordered_map<uint64_t, Player*>   players;

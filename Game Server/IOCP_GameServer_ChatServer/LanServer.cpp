@@ -343,6 +343,7 @@ bool LanServer::sendPacket(uint64_t sessionID, SerializationBuffer* packet)
         freePacket(packet);
         disconnectSession(session);
         decrementCount(session);
+        InterlockedIncrement(&sendQFullCount);
         return false;
     }
 

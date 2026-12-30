@@ -1,9 +1,9 @@
-﻿// ==================================================================
+﻿/*// ==================================================================
 //  TestClient.cpp : 채팅 서버 프로토콜 테스트 클라이언트 (Windows x64 콘솔)
 //
-//  [5단계] 서버가 에코 대신 SC_LOGIN, SC_CHAT 으로 응답하는 것을 확인한다.
+//  [6단계] 채팅이 로그인한 모두에게 가는 것을 확인한다.
 //   - 로그인  : CS_LOGIN 을 보내면 SC_LOGIN (결과 1, 같은 계정 번호) 이 온다
-//   - 채팅    : 로그인한 뒤 CS_CHAT 을 보내면 SC_CHAT (내 계정, 내 닉네임, 같은 내용) 이 온다
+//   - 채팅    : 로그인한 뒤 CS_CHAT 을 보내면 나를 포함해 로그인한 모두에게 SC_CHAT (말한 사람의 계정, 닉네임, 내용) 이 온다
 //   - 규칙 위반 (로그인 없이 채팅, 로그인 두 번) 은 서버가 끊는다
 //
 //  메시지 형식 : [길이 2][타입 2][본문]      길이 = 타입 + 본문의 바이트 수
@@ -15,7 +15,7 @@
 //  사용법
 //   TestClient.exe                              메뉴
 //   TestClient.exe 127.0.0.1 6000               접속할 주소를 정해서 메뉴
-//   TestClient.exe 127.0.0.1 6000 a             1 ~ 8, b, c, d 테스트를 차례로 실행하고 종료
+//   TestClient.exe 127.0.0.1 6000 a             1 ~ 8, b ~ f 테스트를 차례로 실행하고 종료
 //   TestClient.exe 127.0.0.1 6000 5 1234        5 번 테스트를 시드 1234 로 실행하고 종료
 // ==================================================================
 #define NOMINMAX
@@ -58,6 +58,12 @@ constexpr DWORD ce_ReactWaitMs = 300;   // 잘못된 메시지를 보낸 뒤 서
 
 constexpr int ce_RepeatThread = 20;     // d 번 : 스레드 수
 constexpr int ce_RepeatCount = 100;    // d 번 : 스레드마다 접속하는 횟수
+
+constexpr int ce_AllClient = 20;     // e 번 : 채팅하는 사람 수
+constexpr int ce_AllChat = 50;     // e 번 : 한 사람이 보내는 채팅 수
+constexpr int ce_BusyChatter = 10;     // f 번 : 계속 채팅하는 사람 수
+constexpr int ce_BusyChurn = 20;     // f 번 : 접속과 끊기를 반복하는 스레드 수
+constexpr DWORD ce_BusyMs = 10000;  // f 번 : 실행 시간
 
 // 보내고 받는 데이터는 1바이트 단위로 자르고 비교해야 해서 char 를 쓴다. (문자열은 모두 WCHAR)
 using Bytes = std::vector<char>;
@@ -403,12 +409,49 @@ void PrintDifference(const Bytes& expected, const Bytes& payload)
     }
 }
 
+// SC_LOGIN, SC_CHAT 에 들어 있는 계정 번호
+int64_t GetAccount(const Bytes& payload)
+{
+    const size_t pos = GetType(payload) == SC_LOGIN ? 3 : 2;
+    int64_t accountNo = 0;
+    if (payload.size() >= pos + sizeof(accountNo))
+    {
+        memcpy(&accountNo, payload.data() + pos, sizeof(accountNo));
+    }
+    return accountNo;
+}
+
+volatile long g_earlyChat = 0;      // 로그인 응답보다 먼저 온 다른 사람의 채팅 수
+
+// 다른 사람의 채팅은 건너뛰고 나에게 온 응답 하나를 받는다
+RECV RecvReply(Connection& conn, Bytes& payload, DWORD waitMs, int64_t myAccount, bool waitLogin = false)
+{
+    const ULONGLONG endTime = GetTickCount64() + waitMs;
+    for (;;)
+    {
+        const ULONGLONG now = GetTickCount64();
+        const RECV ret = conn.RecvMessage(payload, endTime > now ? static_cast<DWORD>(endTime - now) : 0);
+        if (ret != RECV::OK || GetType(payload) != SC_CHAT || GetAccount(payload) == myAccount)
+        {
+            return ret;
+        }
+        if (waitLogin)
+        {
+            InterlockedIncrement(&g_earlyChat);
+        }
+        if (GetTickCount64() >= endTime)
+        {
+            return RECV::TIMEOUT;
+        }
+    }
+}
+
 bool CheckReply(Connection& conn, const std::vector<Bytes>& expected, bool print)
 {
     for (size_t i = 0; i < expected.size(); ++i)
     {
         Bytes payload;
-        const RECV ret = conn.RecvMessage(payload, ce_ReplyWaitMs);
+        const RECV ret = RecvReply(conn, payload, ce_ReplyWaitMs, GetAccount(expected[i]), GetType(expected[i]) == SC_LOGIN);
         if (ret != RECV::OK)
         {
             wprintf(L"  %d개 중 %d번째 응답을 받지 못했습니다. (%ls)\n", static_cast<int>(expected.size()),
@@ -614,7 +657,7 @@ bool RunBadCases(const std::vector<BadCase>& cases)
         conn.Send(stream);
 
         Bytes payload;
-        const RECV ret = conn.RecvMessage(payload, ce_ReplyWaitMs);
+        const RECV ret = RecvReply(conn, payload, ce_ReplyWaitMs, ce_TestAccount);
         if (ret == RECV::OK && payload == expected)
         {
             wprintf(L"  %ls → 무시함 (다음 정상 메시지에는 응답)\n", c.name.c_str());
@@ -757,7 +800,7 @@ bool TestFakeLength()
 bool MustClose(Connection& conn)
 {
     Bytes payload;
-    const RECV ret = conn.RecvMessage(payload, ce_ReplyWaitMs);
+    const RECV ret = RecvReply(conn, payload, ce_ReplyWaitMs, ce_TestAccount);
     if (ret == RECV::CLOSED)
     {
         wprintf(L"  서버가 끊었습니다.\n");
@@ -886,6 +929,283 @@ bool TestRepeat()
 }
 
 // ------------------------------------------------------------------
+//  e : 여러 명이 동시에 채팅하고, 모두가 모든 채팅을 한 번씩 받았는지 본다
+//      말한 사람마다 보낸 순서대로 와야 한다. 서로 다른 사람의 채팅 순서는 받는 사람마다 달라도 된다. (9, 10단계에서 맞춘다)
+// ------------------------------------------------------------------
+constexpr int64_t ce_AllAccount = 5000001;      // e 번이 쓰는 첫 계정 번호
+
+struct AllClient
+{
+    Connection       conn;
+    int              index = 0;
+    std::vector<int> order;                     // 받은 순서대로, 말한 사람의 번호
+    int              next[ce_AllClient] = {};   // 말한 사람마다 지금까지 받은 수
+    bool             ok = false;
+    std::wstring     error;
+};
+
+std::wstring AllName(int index)
+{
+    return L"chat" + std::to_wstring(index + 1);
+}
+
+Bytes MakeAllChat(int index, int number)
+{
+    const std::wstring name = AllName(index);
+    return MakeChatRes(ce_AllAccount + index, name.c_str(), name + L"의 " + std::to_wstring(number) + L"번째 채팅");
+}
+
+// 메시지 하나를 받아 확인한다. 실패하면 error 에 이유를 남긴다
+bool AllRecvOne(AllClient& client)
+{
+    Bytes payload;
+    const RECV ret = client.conn.RecvMessage(payload, ce_ReplyWaitMs);
+    if (ret != RECV::OK)
+    {
+        client.error = (ret == RECV::CLOSED ? L"서버가 끊음" : L"3초 동안 아무것도 안 옴");
+        return false;
+    }
+
+    const int64_t sender = GetAccount(payload) - ce_AllAccount;
+    if (GetType(payload) != SC_CHAT || sender < 0 || sender >= ce_AllClient)
+    {
+        return true;                            // 이 테스트와 상관없는 사람의 채팅
+    }
+
+    const int number = client.next[sender] + 1;
+    if (number > ce_AllChat || payload != MakeAllChat(static_cast<int>(sender), number))
+    {
+        client.error = AllName(static_cast<int>(sender)) + L"의 " + std::to_wstring(number) + L"번째 채팅이 와야 하는데 다른 것이 옴 (빠짐, 중복 또는 순서 바뀜)";
+        return false;
+    }
+    client.next[sender] = number;
+    client.order.push_back(static_cast<int>(sender));
+    return true;
+}
+
+unsigned __stdcall AllThread(void* arg)
+{
+    AllClient& client = *static_cast<AllClient*>(arg);
+    const std::wstring name = AllName(client.index);
+
+    for (int number = 1; number <= ce_AllChat; ++number)
+    {
+        Bytes stream;
+        AppendFrame(stream, MakeChat(name + L"의 " + std::to_wstring(number) + L"번째 채팅"));
+        if (!client.conn.Send(stream))
+        {
+            client.error = L"보내는 도중 서버가 끊음";
+            return 0;
+        }
+        while (client.next[client.index] < number)      // 내 채팅이 돌아오면 다음 것을 보낸다
+        {
+            if (!AllRecvOne(client))
+            {
+                return 0;
+            }
+        }
+    }
+    while (client.order.size() < static_cast<size_t>(ce_AllClient) * ce_AllChat)
+    {
+        if (!AllRecvOne(client))
+        {
+            return 0;
+        }
+    }
+    client.ok = true;
+    return 0;
+}
+
+bool TestAllChat()
+{
+    constexpr int total = ce_AllClient * ce_AllChat;
+    wprintf(L"  %d명이 채팅을 %d개씩 보냅니다. 모두가 %d개를 받아야 합니다.\n", ce_AllClient, ce_AllChat, total);
+
+    Connection outsider;                        // 접속만 하고 로그인하지 않은 사람
+    if (!outsider.Connect())
+    {
+        return false;
+    }
+
+    std::vector<AllClient> clients(ce_AllClient);
+    for (int i = 0; i < ce_AllClient; ++i)
+    {
+        clients[i].index = i;
+        if (!clients[i].conn.Connect() || !Login(clients[i].conn, ce_AllAccount + i, AllName(i).c_str(), false))
+        {
+            return false;
+        }
+    }
+
+    std::vector<HANDLE> threads;
+    for (AllClient& client : clients)
+    {
+        const uintptr_t handle = _beginthreadex(nullptr, 0, AllThread, &client, 0, nullptr);
+        if (handle != 0)
+        {
+            threads.push_back(reinterpret_cast<HANDLE>(handle));
+        }
+    }
+    WaitForMultipleObjects(static_cast<DWORD>(threads.size()), threads.data(), TRUE, INFINITE);
+    for (HANDLE handle : threads)
+    {
+        CloseHandle(handle);
+    }
+
+    bool ok = true;
+    int differentOrder = 0;
+    for (const AllClient& client : clients)
+    {
+        if (!client.ok)
+        {
+            wprintf(L"  [실패] %ls : %d개를 받고 멈춤. %ls\n", AllName(client.index).c_str(),
+                static_cast<int>(client.order.size()), client.error.c_str());
+            ok = false;
+        }
+        differentOrder += client.order != clients[0].order ? 1 : 0;
+    }
+
+    if (outsider.RecvSome(GetTickCount64() + ce_ReactWaitMs) == RECV::OK)
+    {
+        wprintf(L"  [실패] 로그인하지 않은 접속에도 채팅이 갔습니다.\n");
+        ok = false;
+    }
+
+    if (ok)
+    {
+        wprintf(L"  모두 %d개를 받았고, 로그인하지 않은 접속에는 가지 않았습니다.\n", total);
+        wprintf(L"  %ls과 받은 순서가 다른 사람 : %d명 (지금은 달라도 정상)\n", AllName(0).c_str(), differentOrder);
+    }
+    return ok;
+}
+
+// ------------------------------------------------------------------
+//  f : 채팅이 계속 오가는 동안 다른 사람들이 접속, 로그인, 끊기를 반복한다
+//      서버가 데드락에 걸리면 채팅하는 사람이 자기 채팅을 돌려받지 못한다
+// ------------------------------------------------------------------
+volatile long g_busyStop = 0;
+volatile long g_busyFail = 0;
+volatile long g_busyChat = 0;
+volatile long g_busyLogin = 0;
+
+void BusyFail(const WCHAR* reason)
+{
+    if (InterlockedIncrement(&g_busyFail) == 1)     // 첫 번째 이유만 출력한다
+    {
+        wprintf(L"  [실패] %ls\n", reason);
+    }
+    InterlockedExchange(&g_busyStop, 1);
+}
+
+unsigned __stdcall BusyChatThread(void* arg)
+{
+    const int64_t accountNo = 6000001 + static_cast<int64_t>(reinterpret_cast<intptr_t>(arg));
+    const std::wstring name = L"busy" + std::to_wstring(accountNo);
+
+    Connection conn;
+    if (!conn.Connect() || !Login(conn, accountNo, name.c_str(), false))
+    {
+        BusyFail(L"채팅할 사람이 로그인하지 못했습니다.");
+        return 0;
+    }
+
+    for (int number = 1; g_busyStop == 0; ++number)
+    {
+        const std::wstring text = std::to_wstring(number);
+        Bytes stream;
+        AppendFrame(stream, MakeChat(text));
+        conn.Send(stream);
+
+        Bytes payload;
+        const RECV ret = RecvReply(conn, payload, ce_ReplyWaitMs, accountNo);
+        if (ret == RECV::TIMEOUT)
+        {
+            BusyFail(L"3초 동안 내 채팅이 돌아오지 않습니다. 서버가 멈췄을 수 있습니다. (데드락)");
+            return 0;
+        }
+        if (ret == RECV::CLOSED)
+        {
+            BusyFail(L"채팅하던 사람을 서버가 끊었습니다.");
+            return 0;
+        }
+        if (payload != MakeChatRes(accountNo, name.c_str(), text))
+        {
+            BusyFail(L"내 채팅과 다른 내용이 왔습니다.");
+            return 0;
+        }
+        InterlockedIncrement(&g_busyChat);
+    }
+    return 0;
+}
+
+unsigned __stdcall BusyChurnThread(void* arg)
+{
+    const int index = static_cast<int>(reinterpret_cast<intptr_t>(arg));
+    std::mt19937 rng(static_cast<uint32_t>(GetTickCount64()) + index * 7919);
+
+    for (int i = 0; g_busyStop == 0; ++i)
+    {
+        const int64_t accountNo = 7000000 + static_cast<int64_t>(index) * 100000 + i;
+        Connection conn;
+        if (!conn.Connect() || !Login(conn, accountNo, L"churn", false))
+        {
+            if (g_busyStop == 0)
+            {
+                BusyFail(L"들락날락하는 사람이 로그인하지 못했습니다.");
+            }
+            return 0;
+        }
+        InterlockedIncrement(&g_busyLogin);
+
+        Sleep(rng() % 5);
+        if (rng() % 2 == 0)
+        {
+            conn.CloseReset();
+        }
+    }
+    return 0;
+}
+
+bool TestBusy()
+{
+    wprintf(L"  %d명이 계속 채팅하는 동안 스레드 %d개가 접속, 로그인, 끊기를 %d초 동안 반복합니다.\n",
+        ce_BusyChatter, ce_BusyChurn, static_cast<int>(ce_BusyMs / 1000));
+    g_busyStop = g_busyFail = g_busyChat = g_busyLogin = 0;
+
+    std::vector<HANDLE> threads;
+    auto start = [&threads](unsigned(__stdcall* func)(void*), int count)
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                const uintptr_t handle = _beginthreadex(nullptr, 0, func, reinterpret_cast<void*>(static_cast<intptr_t>(i)), 0, nullptr);
+                if (handle != 0)
+                {
+                    threads.push_back(reinterpret_cast<HANDLE>(handle));
+                }
+            }
+        };
+    start(BusyChatThread, ce_BusyChatter);
+    start(BusyChurnThread, ce_BusyChurn);
+
+    const ULONGLONG endTime = GetTickCount64() + ce_BusyMs;
+    while (GetTickCount64() < endTime && g_busyStop == 0)
+    {
+        Sleep(50);
+    }
+    InterlockedExchange(&g_busyStop, 1);
+    WaitForMultipleObjects(static_cast<DWORD>(threads.size()), threads.data(), TRUE, INFINITE);
+    for (HANDLE handle : threads)
+    {
+        CloseHandle(handle);
+    }
+
+    wprintf(L"  돌려받은 채팅 %d개, 들락날락한 로그인 %d번\n", static_cast<int>(g_busyChat), static_cast<int>(g_busyLogin));
+    wprintf(L"  로그인 응답보다 먼저 온 다른 사람의 채팅 : 지금까지 %d개 (지금은 있어도 정상)\n", static_cast<int>(g_earlyChat));
+    wprintf(L"  1 ~ 2초 뒤 서버 콘솔에서 접속 수와 플레이어 수가 모두 0인지 확인하세요.\n");
+    return g_busyFail == 0;
+}
+
+// ------------------------------------------------------------------
 //  9 : 직접 채팅
 // ------------------------------------------------------------------
 unsigned __stdcall ChatRecvThread(void* arg)
@@ -996,7 +1316,9 @@ const TestItem g_tests[] =
     { L'8', L"거짓 헤더 길이",          TestFakeLength },
     { L'b', L"로그인 안 하고 채팅",     TestChatWithoutLogin },
     { L'c', L"로그인 두 번",            TestLoginTwice },
-    { L'd', L"접속과 끊기 반복",        TestRepeat }
+    { L'd', L"접속과 끊기 반복",        TestRepeat },
+    { L'e', L"전체 채팅",               TestAllChat },
+    { L'f', L"채팅 중에 접속과 끊기",   TestBusy }
 };
 
 const TestItem* FindTest(WCHAR key)
@@ -1068,6 +1390,7 @@ int wmain(int argc, wchar_t* argv[])
         wprintf(L" 4 로그인 + 채팅 10개    5 무작위 채팅 1000개    6 잘린 메시지\n");
         wprintf(L" 7 거짓 채팅 길이        8 거짓 헤더 길이\n");
         wprintf(L" b 로그인 안 하고 채팅   c 로그인 두 번          d 접속과 끊기 반복\n");
+        wprintf(L" e 전체 채팅             f 채팅 중에 접속과 끊기\n");
         wprintf(L" 9 직접 채팅             a 모두 실행             q 종료\n> ");
 
         const WCHAR key = static_cast<WCHAR>(_getwch());
@@ -1092,4 +1415,4 @@ int wmain(int argc, wchar_t* argv[])
 
     WSACleanup();
     return ret;
-}
+}*/

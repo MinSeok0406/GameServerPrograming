@@ -75,10 +75,13 @@ uint32_t monitorThread(LPVOID param)
 
         auto ret = InterlockedExchange64((long long*)&server.acceptCount, 0);
         server.acceptCountTotal += ret;
-        wprintf(L"Accept TPS : %llu / AcceptCountTotal : %llu\n", ret, server.acceptCountTotal);
+        wprintf(L"Accept TPS : %llu \t\t AcceptCountTotal : %llu\n", ret, server.acceptCountTotal);
+        wprintf(L"ConnectCount : %ld \t PlayerCount : %ld\n", server.connectCount, server.getPlayerCount());
 
-        wprintf(L"ConnectCount : %ld\n", server.connectCount);
-        wprintf(L"PlayerCount : %ld\n", server.getPlayerCount());
+        auto chatCountRet = InterlockedExchange64(&server.chatCount, 0);
+        auto chatSendCountRet = InterlockedExchange64(&server.chatSendCount, 0);
+        wprintf(L"chatCount : %lld \t\t chatSendCount : %lld\n", chatCountRet, chatSendCountRet);
+        wprintf(L"sendQFullCount : %ld \t TimeoutCount : %ld\n", server.getsendQFullCount(), server.getTimeoutCount());
 
         wprintf(L"\n\n");
     }
